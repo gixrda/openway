@@ -53,9 +53,13 @@ export const en: Copy = {
   routeCard: {
     title: 'Example route',
     place: 'Via Roma, university area',
-    loading: 'Calculating the example route…',
-    error: 'The routing service is not responding right now. The known obstacles stay on the map.',
+    loading: STATIC ? 'Loading the recorded example route…' : 'Calculating the example route…',
+    error: STATIC
+      ? 'The recorded route is not available right now. The known obstacles stay on the map.'
+      : 'The routing service is not responding right now. The known obstacles stay on the map.',
     note: 'Calculated just now for a wheelchair and compared with OpenStreetMap. No stretch has been checked in person.',
+    noteCached: 'Wheelchair route calculated earlier in this session and compared with OpenStreetMap. No stretch has been checked in person.',
+    notePending: 'Mapped obstacles come from OpenStreetMap. No stretch has been checked in person.',
     noteRecorded: 'Wheelchair route compared with OpenStreetMap. No stretch has been checked in person.',
     recorded: (date: string) => `Demo version: route recorded on ${date}, with no live calculation on this page.`,
     recordedFoot: 'The wheelchair routing service was not responding when this route was recorded. We are showing you an ordinary walking route.',
@@ -174,10 +178,14 @@ export const en: Copy = {
   },
   demo: {
     title: 'Try a real {pin} route',
-    lead: 'Five trips in the university area, the same ones used for the project demo. Pick one: the route is calculated now, the obstacles are those mapped in OpenStreetMap and none has been checked on site.',
+    lead: STATIC
+      ? 'Five recorded trips in the university area, the same ones used for the project demo. Pick one to see the route. The obstacles are those mapped in OpenStreetMap and none has been checked on site.'
+      : 'Five trips in the university area, the same ones used for the project demo. Pick one to see the route. The obstacles are those mapped in OpenStreetMap and none has been checked on site.',
     pick: 'Choose a trip',
-    loading: 'Calculating the route…',
-    error: 'The routing service is not responding. Try again in a moment or open the trip directly in the app.',
+    loading: STATIC ? 'Loading the recorded route…' : 'Calculating the route…',
+    error: STATIC
+      ? 'The recorded route is not available. Try again in a moment or open the trip directly in the app.'
+      : 'The routing service is not responding. Try again in a moment or open the trip directly in the app.',
     retry: 'Try again',
     open: 'Open this route in OpenWay',
     alertsTitle: 'Along the route',

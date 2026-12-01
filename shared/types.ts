@@ -151,6 +151,7 @@ export interface RouteSafety {
   segments: SafetySegment[];
   /** true solo se tutti i tratti sono verificati e sono pedonali o su strade con marciapiede mappato */
   verifiable: boolean;
+  /** Percorsi candidati verificati. Un candidato che non può più essere scelto non viene verificato (server/safety.ts). */
   alternatives: number;
   /** Perché è stato scelto questo percorso tra le alternative */
   choice?: string;

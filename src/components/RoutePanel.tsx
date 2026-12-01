@@ -333,6 +333,7 @@ export function RoutePanel(p: Props) {
           <Icon name="swap" />
         </button>
       </div>
+      {p.loading && <p className="hint" role="status">{s.route.calculatingHint}</p>}
       {p.error && <p className="msg msg--error" role="alert">{p.error}</p>}
       {p.route && p.analysis && <RouteSummary route={p.route} analysis={p.analysis} onSelect={p.onSelect} onFocus={p.onFocus} onPosition={p.onPosition} compare={p} />}
       {!p.route && !p.error && !p.loading && (

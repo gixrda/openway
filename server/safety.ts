@@ -1,6 +1,7 @@
 import type { LatLngTuple, RouteResult, RouteSafety, SafetySegment } from '../shared/types.ts';
 import { distToLine, distToSegment, projector, type XY } from '../shared/geo.ts';
 import { HttpError, USER_AGENT } from './errors.ts';
+import { fossgisFetch } from './fossgis.ts';
 import { m, MESSAGES } from './messages.ts';
 
 /**
@@ -190,10 +191,13 @@ export function tracedWayIds(edges: Edge[], shape: LatLngTuple[], coords: LatLng
   return [...new Set(ids)];
 }
 
-/** Classifica i tratti di un percorso. Restituisce null se la verifica non è disponibile. */
-export async function assessRoute(coords: LatLngTuple[], wheelchair: boolean): Promise<RouteSafety | null> {
+/**
+ * Classifica i tratti di un percorso. Restituisce null se la verifica non è disponibile, o se `skip` l'ha tolta dalla
+ * coda delle richieste prima che partisse (server/fossgis.ts).
+ */
+export async function assessRoute(coords: LatLngTuple[], wheelchair: boolean, skip?: AbortSignal): Promise<RouteSafety | null> {
   try {
-    const res = await fetch('https://valhalla1.openstreetmap.de/trace_attributes', {
+    const res = await fossgisFetch('https://valhalla1.openstreetmap.de/trace_attributes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': USER_AGENT },
       body: JSON.stringify({
@@ -210,8 +214,7 @@ export async function assessRoute(coords: LatLngTuple[], wheelchair: boolean): P
           action: 'include',
         },
       }),
-      signal: AbortSignal.timeout(15_000),
-    });
+    }, { timeoutMs: 15_000, skip });
     if (!res.ok) return null;
     const json = await res.json() as { edges?: Edge[]; shape?: string };
     if (!json.edges?.length || typeof json.shape !== 'string') return null;
@@ -233,7 +236,23 @@ export async function assessRoute(coords: LatLngTuple[], wheelchair: boolean): P
  * Se la verifica non è disponibile restituisce il primo percorso marcato come non verificato.
  */
 export async function chooseSafest(candidates: RouteResult[], wheelchair: boolean): Promise<RouteResult> {
-  const assessed = await Promise.all(candidates.map(async (route) => ({ route, safety: await assessRoute(route.coords, wheelchair) })));
+  const rejected = (s: RouteSafety) => s.segments.some((x) => x.kind === 'main_road' || (wheelchair && x.kind === 'steps'));
+  // Le verifiche entrano in coda tutte insieme, nell'ordine della lista, e partono una al secondo (server/fossgis.ts).
+  // Quando un candidato risulta accettato, si tolgono dalla coda le verifiche non ancora partite dei candidati che non
+  // possono più essere scelti: quelli che, anche senza un solo metro in carreggiata, non avrebbero un punteggio migliore
+  // (stesso confronto di `score` più sotto; a pari punteggio vince chi viene prima nella lista). Il percorso scelto è
+  // sempre verificato, ed è lo stesso che si sceglierebbe verificandoli tutti; un candidato tolto non è mai più corto di
+  // quello che lo ha fatto togliere, quindi "il più breve" delle spiegazioni resta tra i verificati.
+  const skip = candidates.map(() => new AbortController());
+  const assessed = await Promise.all(candidates.map(async (route, i) => {
+    const safety = await assessRoute(route.coords, wheelchair, skip[i].signal);
+    if (safety && !rejected(safety)) {
+      const cost = safety.carriagewayM + (safety.unverifiedM ?? 0) + route.distanceM / DETOUR_PER_CARRIAGEWAY_M;
+      // Solo chi segue nella lista può essere ancora in coda.
+      candidates.forEach((other, j) => { if (j > i && other.distanceM / DETOUR_PER_CARRIAGEWAY_M >= cost) skip[j].abort(); });
+    }
+    return { route, safety };
+  }));
   const checked = assessed.filter((a): a is { route: RouteResult; safety: RouteSafety } => a.safety !== null);
   if (!checked.length) {
     return {
@@ -241,7 +260,6 @@ export async function chooseSafest(candidates: RouteResult[], wheelchair: boolea
       safety: { checked: false, pedestrianM: 0, sidewalkM: 0, carriagewayM: 0, segments: [], verifiable: false, alternatives: candidates.length },
     };
   }
-  const rejected = (s: RouteSafety) => s.segments.some((x) => x.kind === 'main_road' || (wheelchair && x.kind === 'steps'));
   const ok = checked.filter((a) => !rejected(a.safety));
   if (!ok.length) {
     throw new HttpError(422, `${m().notVerifiable} ${m().allRejected(wheelchair)}`);

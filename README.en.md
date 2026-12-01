@@ -71,7 +71,7 @@ npm run build
 npm start                   # http://localhost:8787
 ```
 
-Other useful commands: `npm test` (262 Vitest tests, no network: external services are simulated), `npm run typecheck`, `npm run build:pages` (static landing for GitHub Pages), `npm run osm:build` (rebuilds the data from the Geofabrik extract of Italy; needs `osmium-tool`). No linter is configured; TypeScript runs in `strict` mode.
+Other useful commands: `npm test` (280 Vitest tests, no network: external services are simulated), `npm run typecheck`, `npm run build:pages` (static landing for GitHub Pages), `npm run osm:build` (rebuilds the data from the Geofabrik extract of Italy; needs `osmium-tool`). No linter is configured; TypeScript runs in `strict` mode.
 
 ### Keys (`.env`)
 
@@ -95,7 +95,7 @@ The full app needs the server; GitHub Pages hosts only the static landing page. 
 - **Where data is thin, it shows.** Only 4,641 cells out of 64,157 (the town centres) have at least 50 useful elements; 16,632 have none. The map hatches the areas with little or no data, a line of text says how many elements there are in the area in view, and the outcome of a route warns when the surface is known for less than 25% of the way.
 - **Without the full data the app still starts**, with the demo snapshot of the university area of Pisa (24 October 2026, 1158 elements), and says so in the map legend. The full data is published as an asset of the `osm-data` release, rebuilt every Monday by a GitHub workflow.
 - **Base map**: [OpenFreeMap](https://openfreemap.org), "Liberty" style, drawn in the browser by MapLibre GL (OpenStreetMap data, © OpenMapTiles). Free, no key, but no service guarantee: if it does not answer, or the browser has no WebGL, the app falls back by itself to OpenStreetMap raster tiles.
-- **Valhalla** (public FOSSGIS instance): routes, turn-by-turn directions, snapping reports to the pedestrian network. **Nominatim**: address search (1 request per second, limited to Italy). **OSRM** (FOSSGIS): walking fallback, declared.
+- **Valhalla** (public FOSSGIS instance): routes, turn-by-turn directions, snapping reports to the pedestrian network. **Nominatim**: address search (1 request per second, limited to Italy). **OSRM** (FOSSGIS): walking fallback, declared. The server sends Valhalla and OSRM one request per second in total (`server/fossgis.ts`).
 - **Gemma 4** via Google AI Studio: reading reports; the JSON answer is validated on the server.
 - **ElevenLabs**: Scribe v2 (transcription) and Flash v2.5 (speech), only through the server. No audio or transcription is stored.
 
@@ -112,6 +112,7 @@ The full app needs the server; GitHub Pages hosts only the static landing page. 
 - **No route has been checked on site.** The demo routes were verified against the data, not in person.
 - **Outside town centres OpenStreetMap has little accessibility data**: there, "no known obstacles" mostly means "no data". The demo routes and the most careful checks are those in Pisa; in other cities the app has been tried only on a few routes.
 - The external services are free public instances, for moderate use and without guarantees: a real service would need to host them itself (all are open source except Gemma via API and ElevenLabs).
+- One request per second to the public routing servers, for everyone together, as their terms of use require: a route needs 3 to 5 requests, so 2-5 seconds on an idle server (it used to take under a second) and longer when several people calculate at once; if the wait would exceed 10 seconds the app answers straight away that the service is busy. Measurements in [ARCHITECTURE.md](ARCHITECTURE.md#una-richiesta-al-secondo-ai-server-di-routing).
 - Valhalla does not know kerb heights: this is why the app lists the crossings with no information about a dropped kerb. Many streets in the centre have no sidewalk mapped in OpenStreetMap and show up as "on the roadway" even where a sidewalk exists.
 - Reports are not verified: blocking ones are avoided out of caution, and a wrong report can lengthen a route until a moderator marks it as resolved.
 - Voice guidance works only with the page open and the screen on, and does not recalculate by itself if you leave the route. It was verified in the browser with a simulated microphone and synthetic audio, not by walking with a real phone.

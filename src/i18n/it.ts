@@ -114,6 +114,8 @@ export const it = {
     from: 'Partenza',
     to: 'Arrivo',
     calculating: 'Cerco il percorso migliore…',
+    /** Sotto il pulsante, mentre si aspetta: il server manda una richiesta al secondo ai servizi di routing (server/fossgis.ts) */
+    calculatingHint: 'Servono alcuni secondi: usiamo un servizio pubblico gratuito che accetta una richiesta al secondo.',
     calculate: 'Calcola percorso',
     swap: 'Scambia partenza e arrivo',
     hint: 'Scegli partenza e arrivo: ti mostriamo un percorso per la sedia a rotelle e gli ostacoli da conoscere lungo la strada.',

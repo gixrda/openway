@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApi } from '../server/api.ts';
 import type { Env } from '../server/errors.ts';
+import { fossgisQueue } from '../server/fossgis.ts';
 
 const realFetch = globalThis.fetch;
 let server: Server;
@@ -215,6 +216,72 @@ describe('API senza credenziali', () => {
     const r = await (await post('/api/route', { from: PISA, to: PISA })).json();
     expect(r).toMatchObject({ mode: 'foot_fallback', provider: 'osrm-fossgis', durationS: null });
     expect(r.notice).toMatch(/sedia a rotelle ha avuto un problema.*normale percorso a piedi/);
+  });
+
+  it('se Valhalla risponde 429 (troppe richieste) ripiega sul pedonale e lo dichiara', async () => {
+    mockExternal((url) => url.includes('valhalla') ? new Response('', { status: 429 }) : Response.json(OSRM_OK));
+    const r = await (await post('/api/route', { from: PISA, to: PISA })).json();
+    expect(r).toMatchObject({ mode: 'foot_fallback', provider: 'osrm-fossgis', safety: { checked: false } });
+    expect(r.notice).toMatch(/sedia a rotelle è molto usato in questo momento.*normale percorso a piedi/);
+  });
+
+  it('due persone insieme: ai server di routing parte una richiesta per volta, a distanza dell\'intervallo', async () => {
+    fossgisQueue.gapMs = 60;
+    const starts: { at: number; url: string }[] = [];
+    const three = { code: 'Ok', routes: [0, 1, 2].map((k) => ({ distance: 680 + k, duration: 543, geometry: { coordinates: [[10.4, 43.716 + k / 1000], [10.404, 43.719]] } })) };
+    mockExternal((url) => {
+      starts.push({ at: Date.now(), url });
+      // Tre alternative; la verifica dei tratti non risponde, quindi nessuna può essere tolta dalla coda.
+      return url.endsWith('/route') ? Response.json(three) : new Response('', { status: 503 });
+    });
+    const to = { lat: 43.719, lng: 10.404 };
+    // Come fa l'interfaccia: percorso per sedia a rotelle e percorso a piedi di confronto insieme, per due persone.
+    const res = await Promise.all([
+      post('/api/route', { from: PISA, to }), post('/api/route', { from: PISA, to, profile: 'foot' }),
+      post('/api/route', { from: PISA, to }), post('/api/route', { from: PISA, to, profile: 'foot' }),
+    ]);
+    expect(res.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    // 2 × (1 percorso + 3 verifiche) + 2 percorsi a piedi, tutte a Valhalla
+    expect(starts.map((s) => new URL(s.url).host)).toEqual(Array(10).fill('valhalla1.openstreetmap.de'));
+    expect(starts.filter((s) => s.url.endsWith('/trace_attributes'))).toHaveLength(6);
+    const gaps = starts.slice(1).map((s, i) => s.at - starts[i].at);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(60);
+  });
+
+  it('anche il ripiego su OSRM passa dalla stessa coda', async () => {
+    fossgisQueue.gapMs = 60;
+    const starts: { at: number; host: string }[] = [];
+    mockExternal((url) => {
+      starts.push({ at: Date.now(), host: new URL(url).host });
+      return url.includes('valhalla') ? new Response('', { status: 502 }) : Response.json(OSRM_OK);
+    });
+    const r = await (await post('/api/route', { from: PISA, to: PISA })).json();
+    expect(r.mode).toBe('foot_fallback');
+    // Valhalla /route, poi OSRM, poi la verifica dei tratti di nuovo su Valhalla.
+    expect(starts.map((s) => s.host)).toEqual(['valhalla1.openstreetmap.de', 'routing.openstreetmap.de', 'valhalla1.openstreetmap.de']);
+    expect(Math.min(...starts.slice(1).map((s, i) => s.at - starts[i].at))).toBeGreaterThanOrEqual(60);
+  });
+
+  it('coda troppo lunga: risponde subito che il servizio è molto usato, senza chiamare i server di routing', async () => {
+    const calls: string[] = [];
+    mockExternal((url) => { calls.push(url); return Response.json(OSRM_OK); });
+    expect((await post('/api/route', { from: PISA, to: PISA, profile: 'foot' })).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    // Una richiesta appena partita e un intervallo di 20 s: la successiva aspetterebbe più del massimo ammesso (10 s).
+    fossgisQueue.gapMs = 20_000;
+    const busy = await post('/api/route', { from: PISA, to: { lat: 43.719, lng: 10.404 } });
+    expect(busy.status).toBe(503);
+    // Non "non risponde": il servizio funziona, è la nostra coda a essere piena.
+    expect((await busy.json()).error).toBe('Il servizio dei percorsi è molto usato in questo momento. Riprova tra poco.');
+    expect((await post('/api/route', { from: PISA, to: PISA, profile: 'foot' })).status).toBe(503);
+    // L'aggancio di una segnalazione alla rete segue la stessa regola: la segnalazione viene salvata lo stesso.
+    const report = await post('/api/reports', { ...PISA, description: 'Gradino alto davanti al bar' });
+    expect(report.status).toBe(201);
+    expect((await report.json()).snap).toBeNull();
+    expect(calls).toHaveLength(1);
+    // Smaltita la coda si torna a rispondere.
+    fossgisQueue.gapMs = 0;
+    expect((await post('/api/route', { from: PISA, to: PISA, profile: 'foot' })).status).toBe(200);
   });
 
   it('calcola il percorso a piedi per il confronto con lo stesso motore, OSRM come riserva', async () => {

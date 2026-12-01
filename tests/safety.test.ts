@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LatLngTuple } from '../shared/types.ts';
+import { fossgisQueue } from '../server/fossgis.ts';
 import { getFootRoute, getRoute } from '../server/routing.ts';
 import { classifyEdges, compareTrace, decodePolyline6, NOT_VERIFIABLE, tracedWayIds } from '../server/safety.ts';
 import { RULES } from '../shared/rules.ts';
@@ -457,5 +458,102 @@ describe('compareTrace', () => {
     expect(gaps).toHaveLength(1);
     expect(gaps[0].coords).toEqual([route[1], route[2]]);
     expect(gaps[0].lengthM).toBeCloseTo(40.2, 0);
+  });
+});
+
+// Le verifiche partono una al secondo (server/fossgis.ts): quelle che non possono cambiare la scelta non partono.
+describe('verifiche in coda: si tolgono solo quelle di candidati che non possono più essere scelti', () => {
+  const traces = (f: ReturnType<typeof mockValhalla>) => f.mock.calls.filter(([url]) => url.endsWith('/trace_attributes')).length;
+  const road = (m: number): E => ({ use: 'road', road_class: 'residential', m });
+  // Un intervallo vero, anche se breve: l'esito di una verifica deve arrivare prima che parta la successiva, come succede
+  // con un secondo di intervallo e risposte da decimi di secondo.
+  beforeEach(() => { fossgisQueue.gapMs = 80; });
+
+  it('il primo è tutto pedonale e gli altri sono più lunghi: basta una verifica', async () => {
+    const f = mockValhalla([candidate(0, 300, [footway(300)]), candidate(1, 420, [footway(420)]), candidate(2, 500, [footway(500)])]);
+    const r = await getRoute(A, B, {});
+    expect(r.distanceM).toBe(300);
+    expect(r.safety).toMatchObject({ checked: true, verifiable: true, alternatives: 1 });
+    expect(traces(f)).toBe(1);
+  });
+
+  it('un\'alternativa che potrebbe ancora essere scelta viene verificata, quella troppo lunga no', async () => {
+    // Come nel caso reale Via Sant'Antonio → Cottolengo: per battere il primo (150 m di carreggiata) la terza dovrebbe
+    // essere più corta di 595 m.
+    const f = mockValhalla([
+      candidate(0, 295, [footway(73), road(150), footway(72)]),
+      candidate(1, 485, [footway(233), road(29), footway(223)]),
+      candidate(2, 1500, [footway(1500)]),
+    ]);
+    const r = await getRoute(A, B, {});
+    expect(r.distanceM).toBe(485);
+    expect(r.safety!.choice).toBe('Abbiamo scelto un percorso più lungo di 190 m per evitare 120 m di strada senza marciapiede.');
+    expect(traces(f)).toBe(2);
+  });
+
+  it('un candidato scartato non fa togliere nessuna verifica', async () => {
+    const main: E = { use: 'road', road_class: 'tertiary', m: 150 };
+    const f = mockValhalla([candidate(0, 300, [footway(50), main, footway(100)]), candidate(1, 420, [footway(420)]), candidate(2, 430, [footway(430)])]);
+    expect((await getRoute(A, B, {})).distanceM).toBe(420);
+    expect(traces(f)).toBe(2); // la terza cade solo dopo che la seconda è stata accettata
+
+    const g = mockValhalla([0, 1, 2].map((id) => candidate(id, 300 + id * 500, [footway(50), main, footway(100)])));
+    expect((await getRoute(A, B, {}).catch((e) => e)).status).toBe(422);
+    expect(traces(g)).toBe(3);
+  });
+
+  it('se la verifica non risponde si provano tutti i candidati', async () => {
+    const f = mockValhalla([candidate(0, 300, [footway(300)]), candidate(1, 900, [footway(900)]), candidate(2, 950, [footway(950)])], { traceDown: true });
+    expect((await getRoute(A, B, {})).safety).toMatchObject({ checked: false, alternatives: 3 });
+    expect(traces(f)).toBe(3);
+  });
+
+  it('la scelta è la stessa che si farebbe verificandoli tutti (120 casi, risposte in ordine qualsiasi)', async () => {
+    fossgisQueue.gapMs = 4;
+    let seed = 20261201;
+    const rnd = (n: number) => { // mulberry32: stessi casi a ogni esecuzione
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    let asked = 0, possible = 0;
+    for (let n = 0; n < 120; n++) {
+      // Lunghezze e carreggiata su pochi valori, così capitano anche i pareggi.
+      const specs = Array.from({ length: 1 + rnd(3) }, () => ({ d: 200 + 20 * rnd(12), carr: [0, 0, 10, 40, 110][rnd(5)], bad: rnd(5) === 0 }));
+      const cands = specs.map((s, id) => candidate(id, s.d, [
+        footway(60),
+        ...(s.bad ? [{ use: rnd(2) ? 'steps' : 'road', road_class: 'secondary', m: 30 }] : s.carr ? [road(s.carr)] : []),
+        footway(60),
+      ]));
+      const f = mockValhalla(cands);
+      // Una risposta su quattro arriva in ritardo, dopo la partenza della verifica successiva: l'ordine di arrivo non è quello della lista.
+      const delays = cands.map(() => (rnd(4) ? 0 : 10));
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        const res = await f(url, init);
+        const i = cands.findIndex((c) => Math.abs(c.coords[0][0] - (JSON.parse(init.body as string).shape?.[0].lat ?? NaN)) < 1e-9);
+        if (i >= 0 && delays[i]) await new Promise((r) => setTimeout(r, delays[i]));
+        return res;
+      });
+      // Riferimento: tutti verificati, punteggio = carreggiata + metà della lunghezza, a parità il primo della lista.
+      const all = specs.map((s, id) => ({ ...s, id }));
+      const ok = all.filter((s) => !s.bad);
+      const expected = ok.length ? ok.reduce((x, y) => (y.carr + y.d / 2 < x.carr + x.d / 2 ? y : x)) : null;
+      const r = await getRoute(A, B, {}).catch((e) => e);
+      if (!expected) expect(r.status, JSON.stringify(specs)).toBe(422);
+      else {
+        expect(r.coords, JSON.stringify(specs)).toEqual(cands[expected.id].coords);
+        expect(r.safety.carriagewayM, JSON.stringify(specs)).toBe(expected.carr);
+        // Anche la spiegazione è la stessa: "il più breve" è il più corto di tutti i candidati, verificato o no.
+        const shortest = all.reduce((x, y) => (y.d < x.d ? y : x));
+        const why = expected.id === shortest.id ? null : shortest.bad ? 'perché il più breve passa' : shortest.carr > expected.carr ? 'per evitare' : null;
+        if (why) expect(r.safety.choice, JSON.stringify(specs)).toContain(why);
+        else expect(r.safety.choice, JSON.stringify(specs)).toBeUndefined();
+      }
+      asked += traces(f); possible += cands.length;
+    }
+    // Il confronto vale qualcosa solo se una parte delle verifiche è stata davvero tolta dalla coda (con questi casi
+    // circa una su sette; il numero esatto dipende dai tempi della macchina).
+    expect(asked).toBeLessThan(possible);
   });
 });

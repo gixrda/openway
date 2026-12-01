@@ -198,6 +198,17 @@ describe('API senza credenziali', () => {
     expect(center[1]).toBeCloseTo(43.7176, 5);
   });
 
+  it('serve sempre la versione corrente di una cella anche dopo averla compressa', async () => {
+    const path = '/api/osm/14/8665/5975.json';
+    const load = () => call(path, { headers: { 'Accept-Encoding': 'gzip' } });
+    expect((await (await load()).json()).features).toEqual([{ id: 'node/1' }]);
+    expect((await (await load()).json()).features).toEqual([{ id: 'node/1' }]);
+    await writeFile(join(dir, 'osm', '14', '8665', '5975.json'), JSON.stringify({ features: [{ id: 'node/2' }] }));
+    const response = await load();
+    expect(response.headers.get('content-encoding')).toBe('gzip');
+    expect((await response.json()).features).toEqual([{ id: 'node/2' }]);
+  });
+
   it('blocca il doppio invio accidentale', async () => {
     const body = { ...PISA, description: 'Gradino alto davanti al bar' };
     expect((await post('/api/reports', body)).status).toBe(201);

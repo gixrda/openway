@@ -289,9 +289,12 @@ export function Hero({ features, reports }: { features: OsmFeature[]; reports: R
             </div>
           )}
           <p className="ow-routecard__note">{route && route.mode !== 'wheelchair' && verdict ? verdict.text
-            // "Calcolato ora" vale solo con il server: sulla landing statica il percorso è quello registrato.
-            : state.status === 'ready' && state.recordedAt ? copy.routeCard.noteRecorded : copy.routeCard.note}</p>
-          {state.status === 'ready' && state.recordedAt && <p className="ow-routecard__note">{copy.routeCard.recorded(new Date(state.recordedAt).toLocaleDateString(copy.locale))}</p>}
+            : state.status !== 'ready' ? copy.routeCard.notePending
+            : state.source === 'recording' ? copy.routeCard.noteRecorded
+            : state.source === 'cache' ? copy.routeCard.noteCached : copy.routeCard.note}</p>
+          {state.status === 'ready' && state.source === 'recording' && state.recordedAt && (
+            <p className="ow-routecard__note">{copy.routeCard.recorded(new Date(state.recordedAt).toLocaleDateString(copy.locale))}</p>
+          )}
           {route && !reduceMotion && branches.length > 0 && <p className="ow-routecard__note">{copy.routeCard.branchesNote}</p>}
           {route && !reduceMotion && userPaused && !destination && !exploring && (
             <button type="button" className="ow-link ow-routecard__replay" onClick={() => setUserPaused(false)}>

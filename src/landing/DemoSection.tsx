@@ -88,7 +88,10 @@ export function DemoSection({ features, reports }: { features: OsmFeature[]; rep
                   {nearby > 0 && <p className="ow-alerts__more">{t.nearby(nearby)}</p>}
                 </>
               )}
-              {state.status === 'ready' && state.recordedAt && <p className="ow-demo__none">{copy.routeCard.recorded(new Date(state.recordedAt).toLocaleDateString(copy.locale))}</p>}
+              {state.status === 'ready' && state.source === 'recording' && state.recordedAt && (
+                <p className="ow-demo__none">{copy.routeCard.recorded(new Date(state.recordedAt).toLocaleDateString(copy.locale))}</p>
+              )}
+              {state.status === 'ready' && state.source === 'cache' && <p className="ow-demo__none">{copy.routeCard.noteCached}</p>}
               {HAS_APP && <a className="ow-btn ow-btn--primary ow-demo__open" href={appLink(scenario)}>{t.open}</a>}
             </div>
           </div>

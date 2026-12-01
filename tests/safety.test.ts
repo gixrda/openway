@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LatLngTuple } from '../shared/types.ts';
-import { getRoute } from '../server/routing.ts';
+import { getFootRoute, getRoute } from '../server/routing.ts';
 import { classifyEdges, compareTrace, decodePolyline6, NOT_VERIFIABLE, tracedWayIds } from '../server/safety.ts';
 import { RULES } from '../shared/rules.ts';
 import { routeAlerts } from '../src/lib/alerts.ts';
@@ -149,6 +149,83 @@ describe('routing sicuro: casi limite', () => {
     const f = mockValhalla([candidate(0, 300, [footway(300)])]);
     await getRoute(A, B, {});
     expect(JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).alternates).toBe(2);
+  });
+});
+
+describe('marciapiedi e vie pedonali prima della carreggiata', () => {
+  const pedestrianOptions = (f: ReturnType<typeof mockValhalla>) =>
+    JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).costing_options.pedestrian;
+
+  it('per la sedia a rotelle chiede a Valhalla di far costare la metà marciapiedi e vie pedonali', async () => {
+    const f = mockValhalla([candidate(0, 300, [footway(300)])]);
+    await getRoute(A, B, {});
+    expect((f.mock.calls[0] as unknown as [string])[0]).toMatch(/\/route$/);
+    // A 0,7 Roma Termini → Colosseo resta "tutti i percorsi scartati"; a 0,6 e a 0,5 no (misura dal vivo dell'1/12/2026).
+    expect(pedestrianOptions(f)).toMatchObject({ type: 'wheelchair', sidewalk_factor: 0.5, walkway_factor: 0.5 });
+  });
+
+  it('i due fattori hanno lo stesso valore: con il solo sidewalk_factor un percorso accettato diventava "tutti scartati"', async () => {
+    const f = mockValhalla([candidate(0, 300, [footway(300)])]);
+    await getRoute(A, B, {});
+    const { sidewalk_factor, walkway_factor } = pedestrianOptions(f);
+    expect(sidewalk_factor).toBe(walkway_factor);
+    // Valhalla accetta fattori tra 0,1 e 100000; fuori intervallo torna al valore di base (1) con un avviso.
+    expect(sidewalk_factor).toBeGreaterThanOrEqual(0.1);
+    expect(sidewalk_factor).toBeLessThan(1);
+  });
+
+  it('le preferenze restano anche quando si escludono le aree degli ostacoli segnalati', async () => {
+    const f = mockValhalla([candidate(0, 400, [footway(400)])]);
+    await getRoute(A, B, {}, [{ lat: 43.715, lng: 10.401 }]);
+    expect(JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).exclude_polygons).toHaveLength(1);
+    expect(pedestrianOptions(f)).toMatchObject({ sidewalk_factor: 0.5, walkway_factor: 0.5, step_penalty: 43_200 });
+  });
+
+  it('il percorso a piedi di confronto resta quello standard, senza preferenze aggiunte', async () => {
+    const f = mockValhalla([candidate(0, 300, [footway(300)])]);
+    await getFootRoute(A, B);
+    expect(pedestrianOptions(f)).toEqual({ type: 'foot' });
+  });
+});
+
+// Con le preferenze il primo candidato di Valhalla è il meno costoso, non per forza il più corto (misurato a Firenze).
+describe('il primo candidato non è più sempre il più breve', () => {
+  it('se un\'alternativa altrettanto pulita è più corta la sceglie, senza inventare un motivo', async () => {
+    mockValhalla([candidate(0, 1565, [footway(1565)]), candidate(1, 1555, [footway(1555)])]);
+    const r = await getRoute(A, B, {});
+    expect(r.distanceM).toBe(1555);
+    expect(r.safety).toMatchObject({ verifiable: true, alternatives: 2 });
+    expect(r.safety!.choice).toBeUndefined();
+  });
+
+  it('"il più breve" della spiegazione è il candidato più corto, non il primo della lista', async () => {
+    mockValhalla([
+      candidate(0, 485, [footway(456), { use: 'road', road_class: 'residential', m: 29 }]),
+      candidate(1, 295, [footway(145), { use: 'road', road_class: 'residential', m: 150 }]),
+    ]);
+    const r = await getRoute(A, B, {});
+    expect(r.distanceM).toBe(485);
+    expect(r.safety!.choice).toBe('Abbiamo scelto un percorso più lungo di 190 m per evitare 120 m di strada senza marciapiede.');
+  });
+
+  it('se il più corto è scartato lo dice, anche quando non è il primo della lista', async () => {
+    mockValhalla([
+      candidate(0, 420, [footway(420)]),
+      candidate(1, 300, [footway(50), { use: 'road', road_class: 'tertiary', m: 150, name: 'Via Crispi' }, footway(100)]),
+    ]);
+    const r = await getRoute(A, B, {});
+    expect(r.distanceM).toBe(420);
+    expect(r.safety!.choice).toBe('Abbiamo scelto un percorso più lungo di 120 m perché il più breve passa in una strada trafficata senza marciapiede.');
+  });
+
+  it('se il primo è il migliore e un altro è solo più corto ma con più carreggiata, resta il primo e lo spiega', async () => {
+    mockValhalla([
+      candidate(0, 1000, [footway(1000)]),
+      candidate(1, 960, [footway(900), { use: 'road', road_class: 'residential', m: 60 }]),
+    ]);
+    const r = await getRoute(A, B, {});
+    expect(r.distanceM).toBe(1000);
+    expect(r.safety!.choice).toBe('Abbiamo scelto un percorso più lungo di 40 m per evitare 60 m di strada senza marciapiede.');
   });
 });
 

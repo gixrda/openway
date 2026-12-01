@@ -249,16 +249,19 @@ export async function chooseSafest(candidates: RouteResult[], wheelchair: boolea
   const minDist = Math.min(...ok.map((a) => a.route.distanceM));
   const score = (a: (typeof ok)[number]) => a.safety.carriagewayM + (a.safety.unverifiedM ?? 0) + (a.route.distanceM - minDist) / DETOUR_PER_CARRIAGEWAY_M;
   const best = ok.reduce((x, y) => (score(y) < score(x) ? y : x));
-  const first = checked[0];
+  // "Il più breve" delle spiegazioni è il candidato davvero più corto, non il primo della lista: con le preferenze chieste
+  // a Valhalla (server/routing.ts) il primo è il meno costoso, e un'alternativa può essere più corta di qualche metro.
+  const shortest = checked.reduce((x, y) => (y.route.distanceM < x.route.distanceM ? y : x));
   // Spiegazione in parole semplici, solo quando la scelta cambia qualcosa per chi si sposta.
   let choice: string | undefined;
-  if (best !== first) {
-    const extra = best.route.distanceM - first.route.distanceM;
-    const avoided = first.safety.carriagewayM - best.safety.carriagewayM;
-    choice = rejected(first.safety)
-      ? m().choiceRejected(extra, first.safety.segments.some((s) => s.kind === 'main_road'))
-      // Se la differenza la fanno i tratti non verificati, non si dichiara una carreggiata evitata che non risulta.
-      : avoided > 0 ? m().choiceAvoids(extra, avoided) : m().choiceUnverified(extra);
+  if (best !== shortest) {
+    const extra = best.route.distanceM - shortest.route.distanceM;
+    const avoided = shortest.safety.carriagewayM - best.safety.carriagewayM;
+    if (rejected(shortest.safety)) choice = m().choiceRejected(extra, shortest.safety.segments.some((s) => s.kind === 'main_road'));
+    else if (avoided > 0) choice = m().choiceAvoids(extra, avoided);
+    // Se la differenza la fanno i tratti non verificati, non si dichiara una carreggiata evitata che non risulta;
+    // e un tratto non verificato si nomina solo se il più breve ne ha davvero più del percorso scelto.
+    else if ((shortest.safety.unverifiedM ?? 0) > (best.safety.unverifiedM ?? 0)) choice = m().choiceUnverified(extra);
   }
   return { ...best.route, safety: { ...best.safety, alternatives: checked.length, ...(choice ? { choice } : {}) } };
 }

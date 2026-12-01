@@ -12,6 +12,17 @@ type Point = { lat: number; lng: number };
 const VALHALLA_LANGUAGE = { it: 'it-IT', en: 'en-US' } as const;
 
 /**
+ * Quanto costa per Valhalla un metro su marciapiede o via pedonale rispetto a un metro di carreggiata senza marciapiede
+ * (profilo sedia a rotelle). Di suo li fa costare uguale, e lasciare la strada costa qualche secondo in più: il percorso
+ * restava sulla linea della carreggiata anche accanto a un marciapiede mappato a parte e collegato, e la verifica lo scartava.
+ * Il valore va in `sidewalk_factor` (marciapiedi mappati a parte e, attenzione, anche l'asse delle strade con il marciapiede
+ * indicato) e in `walkway_factor` (vie e percorsi pedonali). Mai `sidewalk_factor` da solo: misurato l'1/12/2026, Torino
+ * Porta Nuova → Piazza Castello passava da accettato a "tutti scartati". Provati solo valori uguali per i due:
+ * a 0,7 Roma Termini → Colosseo resta scartato; a 0,6, 0,5 e 0,33 no. Misure e limiti in ARCHITECTURE.md.
+ */
+const SIDEWALK_AND_WALKWAY_FACTOR = 0.5;
+
+/**
  * Routing per sedia a rotelle, tutto gratuito:
  * 1. OpenRouteService "wheelchair" se c'è ORS_API_KEY (chiave gratuita; considera anche i cordoli);
  * 2. Valhalla "pedestrian/wheelchair" sull'istanza pubblica FOSSGIS (senza chiave);
@@ -181,9 +192,15 @@ async function valhalla(from: Point, to: Point, type: 'wheelchair' | 'foot', alt
     body: JSON.stringify({
       locations: [{ lat: from.lat, lon: from.lng }, { lat: to.lat, lon: to.lng }],
       costing: 'pedestrian',
-      // type=wheelchair: 4 km/h e solo fondi compatti o migliori. Valhalla penalizza le scale senza escluderle:
-      // con la penalità massima ammessa (12 h) le usa solo se non esiste alternativa, e l'analisi le segnala.
-      costing_options: { pedestrian: type === 'wheelchair' ? { type, step_penalty: 43_200 } : { type } },
+      // type=wheelchair: 4 km/h e solo fondi compatti o migliori. Scale: la penalità è al massimo ammesso (12 h); dal sorgente
+      // di Valhalla 3.9.3 con questo profilo le scale non sono proprio percorribili, mentre le scale mobili non sono né
+      // escluse né penalizzate: le scarta la verifica dei tratti (server/safety.ts).
+      // Il percorso a piedi di confronto resta quello standard di Valhalla, senza preferenze aggiunte.
+      costing_options: {
+        pedestrian: type === 'wheelchair'
+          ? { type, step_penalty: 43_200, sidewalk_factor: SIDEWALK_AND_WALKWAY_FACTOR, walkway_factor: SIDEWALK_AND_WALKWAY_FACTOR }
+          : { type },
+      },
       ...(alternates ? { alternates } : {}),
       // Istruzioni di svolta per la guida vocale, nella lingua dell'interfaccia
       language: VALHALLA_LANGUAGE[currentLang()], directions_type: 'instructions',

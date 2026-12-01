@@ -67,6 +67,18 @@ describe('API senza credenziali', () => {
     expect((await call('/api/osm/13/8665/5975.json')).status).toBe(404);
   });
 
+  it('rispetta la preferenza di compressione per le celle OSM', async () => {
+    const cell = (encoding: string) => call('/api/osm/14/8665/5975.json', { headers: { 'Accept-Encoding': encoding } });
+    for (const encoding of ['gzip;q=0, identity;q=1', '*;q=1, gzip;q=0', 'gzip;q=0.3, identity;q=0.9']) {
+      const response = await cell(encoding);
+      expect(response.headers.get('content-encoding')).toBeNull();
+      expect((await response.json()).features).toHaveLength(1);
+    }
+    const zipped = await cell('br, GZip');
+    expect(zipped.headers.get('content-encoding')).toBe('gzip');
+    expect((await zipped.json()).features).toHaveLength(1);
+  });
+
   it('crea una segnalazione non verificata con tutti i campi richiesti e la persiste', async () => {
     const res = await post('/api/reports', { ...PISA, description: "C'è un gradino alto all'ingresso" });
     expect(res.status).toBe(201);
@@ -184,6 +196,17 @@ describe('API senza credenziali', () => {
     const center = [(ring[0][0] + ring[2][0]) / 2, (ring[0][1] + ring[2][1]) / 2];
     expect(center[0]).toBeCloseTo(10.4006, 5);
     expect(center[1]).toBeCloseTo(43.7176, 5);
+  });
+
+  it('serve sempre la versione corrente di una cella anche dopo averla compressa', async () => {
+    const path = '/api/osm/14/8665/5975.json';
+    const load = () => call(path, { headers: { 'Accept-Encoding': 'gzip' } });
+    expect((await (await load()).json()).features).toEqual([{ id: 'node/1' }]);
+    expect((await (await load()).json()).features).toEqual([{ id: 'node/1' }]);
+    await writeFile(join(dir, 'osm', '14', '8665', '5975.json'), JSON.stringify({ features: [{ id: 'node/2' }] }));
+    const response = await load();
+    expect(response.headers.get('content-encoding')).toBe('gzip');
+    expect((await response.json()).features).toEqual([{ id: 'node/2' }]);
   });
 
   it('blocca il doppio invio accidentale', async () => {

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inArea, straightDistanceM } from '../shared/area.ts';
 import { RULES } from '../shared/rules.ts';
 import { cellsInBounds, dataLevel, type OsmIndex } from '../shared/tiles.ts';
 import type { OsmFeature, Report, RouteResult, ServerStatus } from '../shared/types.ts';
 import { api } from './api.ts';
 import { DetailPanel } from './components/DetailPanel.tsx';
-import { setLang, t, useLang } from './i18n/index.ts';
+import { getLang, setLang, t, useLang } from './i18n/index.ts';
 import { MapControls } from './components/MapControls.tsx';
 import { MapView, type Focus, type Layers, type MapViewState, type PickMode, type Selection } from './components/MapView.tsx';
 import { ReportPanel } from './components/ReportPanel.tsx';
@@ -112,9 +112,17 @@ export default function App() {
     if (m && window.matchMedia('(max-width: 759px)').matches) setSheetOpen(false); // libera la mappa su smartphone
   }, []);
 
-  // Un nuovo punto invalida il percorso precedente.
-  const changeFrom = (p: Place | null) => { setFrom(p); setRoute(null); setFootRoute(null); setRouteError(null); setRecalc(null); };
-  const changeTo = (p: Place | null) => { setTo(p); setRoute(null); setFootRoute(null); setRouteError(null); setRecalc(null); };
+  // Un nuovo punto invalida il percorso precedente e ogni richiesta che usava i vecchi estremi.
+  function clearRoute() {
+    requestId.current += 1;
+    setRoute(null);
+    setFootRoute(null);
+    setRouteLoading(false);
+    setRouteError(null);
+    setRecalc(null);
+  }
+  const changeFrom = (p: Place | null) => { setFrom(p); clearRoute(); };
+  const changeTo = (p: Place | null) => { setTo(p); clearRoute(); };
 
   function onPick(p: { lat: number; lng: number }) {
     const label = s.common.mapPoint;
@@ -161,11 +169,12 @@ export default function App() {
       return { ok: false, message };
     }
     const id = ++requestId.current;
+    const requestLang = getLang();
     setRouteLoading(true); setRouteError(null);
     if (!opts.keep) { setRoute(null); setFootRoute(null); setSelection(null); setRecalc(null); }
     // Il percorso a piedi serve solo al confronto: se non arriva, il percorso principale resta valido.
     const [main, foot] = await Promise.allSettled([api.route(from, to), api.route(from, to, 'foot')]);
-    if (id !== requestId.current) return { stale: true };
+    if (id !== requestId.current || requestLang !== getLang()) return { stale: true };
     setRouteLoading(false);
     if (main.status === 'rejected') {
       const message = (main.reason as Error).message;
@@ -180,12 +189,15 @@ export default function App() {
   }
 
   // Avvisi, motivi della scelta e indicazioni di svolta arrivano dal server nella lingua della richiesta:
-  // al cambio lingua il percorso attivo viene ricalcolato, restando visibile nel frattempo.
+  // al cambio lingua si ripete anche un calcolo in corso, lasciando visibile l'eventuale percorso attivo.
   const routeLang = useRef(lang);
   useEffect(() => {
     if (routeLang.current === lang) return;
     routeLang.current = lang;
-    if (route && from && to) void calculate({ keep: true });
+    if ((route || routeLoading) && from && to) {
+      if (recalc?.kind === 'running') void recalculateForReport(recalc.report);
+      else void calculate({ keep: route !== null });
+    }
   }, [lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function select(sel: Selection) {
@@ -203,12 +215,24 @@ export default function App() {
   }
 
   /** Dopo una segnalazione: si ricalcola solo se l'ostacolo va evitato ed è davvero sul percorso attivo. */
-  async function onReportCreated(r: Report) {
+  function onReportCreated(r: Report, viewRequestId: number) {
     upsertReport(r);
+    if (viewRequestId !== requestId.current) return;
     if (!route || !from || !to) { setRecalc(null); return; }
     const decision = rerouteDecision(r, route.coords);
     if (decision !== 'reroute') { setRecalc({ kind: decision }); return; }
-    setRecalc({ kind: 'running' });
+    void recalculateForReport(r);
+  }
+
+  // L'invio può finire dopo la chiusura del modulo. Per il ricalcolo vale la vista corrente.
+  const reportCreated = useRef<((r: Report) => void) | null>(null);
+  useLayoutEffect(() => {
+    const viewRequestId = requestId.current;
+    reportCreated.current = (report) => onReportCreated(report, viewRequestId);
+  });
+
+  async function recalculateForReport(r: Report) {
+    setRecalc({ kind: 'running', report: r });
     const res = await calculate({ keep: true });
     if ('stale' in res) return;
     if (!res.ok) { setRecalc({ kind: 'error', message: res.message }); return; }
@@ -282,7 +306,7 @@ export default function App() {
           ) : (
             <ReportPanel point={reportPoint} setPoint={setReportPoint} pickMode={pickMode} setPickMode={setPickMode}
               onLocate={locate} locating={locating} status={status}
-              onCreated={onReportCreated} onShow={(r) => select({ type: 'report', report: r })}
+              onCreated={(r) => reportCreated.current?.(r)} onShow={(r) => select({ type: 'report', report: r })}
               hasRoute={route !== null} recalc={recalc} onShowRoute={() => { setTab('route'); setSelection(null); }} />
           )}
         </div>

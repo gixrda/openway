@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { prefersGzip } from './encoding.ts';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -30,6 +31,26 @@ const TILE_PATH = new RegExp(`^/api/osm/${TILE_ZOOM}/(\\d{1,6})/(\\d{1,6})\\.jso
 
 /** Restituisce un handler che gestisce /api/* e risponde false per tutto il resto. */
 export function createApi({ env, reportsFile, osmDir }: ApiOptions) {
+  // Solo le otto risposte recenti, per al massimo 2 MiB di dati originali ciascuna.
+  const compressedTiles = new Map<string, { original: Buffer; zipped: Buffer }>();
+
+  async function gzipTile(file: string, original: Buffer): Promise<Buffer> {
+    const cached = compressedTiles.get(file);
+    if (cached?.original.equals(original)) {
+      compressedTiles.delete(file);
+      compressedTiles.set(file, cached);
+      return cached.zipped;
+    }
+    const zipped = await gzipAsync(original);
+    if (original.length <= 2 * 1024 * 1024) {
+      compressedTiles.delete(file);
+      compressedTiles.set(file, { original, zipped });
+      const oldest = compressedTiles.keys().next();
+      if (compressedTiles.size > 8 && !oldest.done) compressedTiles.delete(oldest.value);
+    }
+    return zipped;
+  }
+
   const reports = createReportStore(reportsFile);
   const geocodeCache = new Map<string, GeocodeResult[]>();
   let lastNominatim = 0;
@@ -100,12 +121,12 @@ export function createApi({ env, reportsFile, osmDir }: ApiOptions) {
       if (method === 'GET' && (path === '/api/osm/index.json' || tile)) {
         const file = tile ? join(osmDir, String(TILE_ZOOM), tile[1], `${tile[2]}.json`) : join(osmDir, 'index.json');
         const data = await readFile(file).catch(() => { throw new HttpError(404, m().notFound); });
-        const zip = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
+        const zip = prefersGzip(req.headers['accept-encoding']?.toString());
         res.writeHead(200, {
           'Content-Type': 'application/json', 'Cache-Control': 'max-age=300', Vary: 'Accept-Encoding',
           ...(zip ? { 'Content-Encoding': 'gzip' } : {}),
         });
-        res.end(zip ? await gzipAsync(data) : data);
+        res.end(zip ? await gzipTile(file, data) : data);
         return true;
       }
       if (method === 'GET' && path === '/api/reports') return send(res, 200, await reports.all());

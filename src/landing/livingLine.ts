@@ -6,8 +6,10 @@ import type { LatLngTuple, OsmFeature } from '../../shared/types.ts';
 /** Distanze cumulate in metri lungo una linea. */
 export function cumulative(coords: LatLngTuple[]): number[] {
   if (!coords.length) return [];
-  const xy = projector(coords[0][0]);
-  const pts = coords.map(xy);
+  return cumulativeXY(coords.map(projector(coords[0][0])));
+}
+
+function cumulativeXY(pts: XY[]): number[] {
   const out = [0];
   for (let i = 1; i < pts.length; i++) out.push(out[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
   return out;
@@ -55,23 +57,34 @@ export interface BranchOptions {
   max?: number;
 }
 
+function prepareFork(route: LatLngTuple[], features: OsmFeature[]) {
+  const lat0 = route[0][0];
+  const xy = projector(lat0);
+  const routeXY = route.map(xy);
+  const lines: XY[][] = [];
+  for (const f of features) {
+    if (f.geometry.type === 'line') lines.push(f.geometry.coords.map(xy));
+  }
+  return { lat0, xy, routeXY, cumulativeM: cumulativeXY(routeXY), lines };
+}
+
 /**
  * Fino a `max` tratti di strade OSM che partono vicino al punto `at` del percorso e se ne allontanano,
  * in direzioni diverse tra loro. Restituisce [] se nei dati non ci sono strade adatte.
  */
 export function branchesFrom(route: LatLngTuple[], features: OsmFeature[], o: BranchOptions = {}): LatLngTuple[][] {
-  const { at = 0.45, nearM = 18, maxM = 90, awayM = 20, max = 3 } = o;
   if (route.length < 2) return [];
-  const lat0 = route[0][0];
-  const xy = projector(lat0);
+  return branchesFromPrepared(route, prepareFork(route, features), o);
+}
+
+function branchesFromPrepared(route: LatLngTuple[], prepared: ReturnType<typeof prepareFork>, o: BranchOptions): LatLngTuple[][] {
+  const { at = 0.45, nearM = 18, maxM = 90, awayM = 20, max = 3 } = o;
+  const { lat0, xy, routeXY, cumulativeM, lines } = prepared;
   const toLatLng = ([x, y]: XY): LatLngTuple => [y / 110_540, x / (Math.cos((lat0 * Math.PI) / 180) * 111_320)];
-  const routeXY = route.map(xy);
-  const origin = xy(pointAt(route, cumulative(route), at));
+  const origin = xy(pointAt(route, cumulativeM, at));
 
   const candidates: { line: XY[]; away: number; bearing: number }[] = [];
-  for (const f of features) {
-    if (f.geometry.type !== 'line') continue;
-    const pts = f.geometry.coords.map(xy);
+  for (const pts of lines) {
     let k = -1, best = nearM;
     pts.forEach((p, i) => { const d = Math.hypot(p[0] - origin[0], p[1] - origin[1]); if (d <= best) { best = d; k = i; } });
     if (k < 0) continue;
@@ -99,9 +112,11 @@ export function branchesFrom(route: LatLngTuple[], features: OsmFeature[], o: Br
 
 /** Il punto del percorso (tra il 35% e il 70%) da cui partono più strade reali: lì la linea "esita". */
 export function bestFork(route: LatLngTuple[], features: OsmFeature[]): { at: number; branches: LatLngTuple[][] } {
-  let best = { at: 0.45, branches: [] as LatLngTuple[][] };
+  let best: { at: number; branches: LatLngTuple[][] } = { at: 0.45, branches: [] };
+  if (route.length < 2) return best;
+  const prepared = prepareFork(route, features);
   for (let at = 0.35; at <= 0.701; at += 0.05) {
-    const branches = branchesFrom(route, features, { at, nearM: 22, awayM: 15, maxM: 110 });
+    const branches = branchesFromPrepared(route, prepared, { at, nearM: 22, awayM: 15, maxM: 110 });
     if (branches.length > best.branches.length) best = { at, branches };
   }
   return best;

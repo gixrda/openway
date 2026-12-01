@@ -38,6 +38,21 @@ describe('Living Line', () => {
     expect(fork.at).toBeGreaterThanOrEqual(0.45); // il bivio sta dove partono le strade, non all'inizio
   });
 
+  it('a parità di diramazioni sceglie il primo bivio nell’ordine di percorrenza', () => {
+    const early: LatLngTuple = [43.71760, 10.39513];
+    const late: LatLngTuple = [43.71808, 10.39513];
+    const features = [
+      way('later-east', [late, [43.71808, 10.3965]]),
+      way('later-west', [[43.71808, 10.3938], late]),
+      way('earlier-east', [early, [43.71760, 10.3965]]),
+      way('earlier-west', [[43.71760, 10.3938], early]),
+    ];
+    const fork = bestFork(route, features);
+    expect(fork.at).toBe(0.35);
+    expect(fork.branches).toEqual(branchesFrom(route, features, { at: 0.35, nearM: 22, awayM: 15, maxM: 110 }));
+    expect(fork.branches).toHaveLength(2);
+  });
+
   it('nessuna strada adatta: nessuna diramazione', () => {
     expect(branchesFrom(route, [])).toEqual([]);
   });

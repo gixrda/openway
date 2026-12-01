@@ -8,15 +8,39 @@ import { dataLevel, TILE_ZOOM, type OsmIndex } from '../../shared/tiles.ts';
 // così il disegno continua senza salti da una tile all'altra. Fuori dall'Italia: solo un velo uniforme.
 const STYLE = { none: [8, 0.34, 0.07], few: [16, 0.22, 0.03], out: [0, 0, 0.22] } as const;
 
+const N = 2 ** TILE_ZOOM;
 const outside = new Map<string, boolean>();
+const aggregates = new WeakMap<OsmIndex, Map<number, Map<number, number>>>();
+
+/**
+ * Somma i conteggi per blocco al primo uso e li riusa fra tile e cambi di tema. I blocchi
+ * con file da zero elementi restano nella mappa, distinti dai blocchi senza alcun file.
+ */
+function blockCounts(index: OsmIndex, size: number): Map<number, number> {
+  let bySize = aggregates.get(index);
+  if (!bySize) aggregates.set(index, bySize = new Map());
+  const cached = bySize.get(size);
+  if (cached) return cached;
+
+  const counts = new Map<number, number>();
+  for (const [key, count] of Object.entries(index.cells)) {
+    const sep = key.indexOf('/');
+    const x = Math.floor(Number(key.slice(0, sep)) / size) * size;
+    const y = Math.floor(Number(key.slice(sep + 1)) / size) * size;
+    const blockKey = x * N + y;
+    counts.set(blockKey, (counts.get(blockKey) ?? 0) + count);
+  }
+  bySize.set(size, counts);
+  return counts;
+}
+
 /** Una cella senza file è "fuori area" se il suo centro non è in Italia (risultato in cache: il confine non cambia). */
 function isOutside(x: number, y: number): boolean {
   const key = `${x}/${y}`;
   let out = outside.get(key);
   if (out === undefined) {
-    const n = 2 ** TILE_ZOOM;
-    const lng = ((x + 0.5) / n) * 360 - 180;
-    const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n))) * 180) / Math.PI;
+    const lng = ((x + 0.5) / N) * 360 - 180;
+    const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / N))) * 180) / Math.PI;
     out = !inArea(lat, lng);
     outside.set(key, out);
   }
@@ -62,20 +86,15 @@ export function CoverageLayer({ index, dark }: { index: OsmIndex; dark: boolean 
         const block = 2 ** Math.max(0, shift - 6); // celle per lato di un blocco
         const per = shift > 0 ? 2 ** shift / block : 1; // blocchi per lato della tile
         const px = size.x / per;
+        const totals = block > 1 ? blockCounts(index, block) : null;
+        const half = block >> 1;
         const patterns = { none: hatch(ctx, STYLE.none[0], ink, STYLE.none[1]), few: hatch(ctx, STYLE.few[0], ink, STYLE.few[1]) };
         for (let i = 0; i < per; i++) {
           for (let j = 0; j < per; j++) {
             const x = shift > 0 ? (coords.x * per + i) * block : coords.x >> -shift;
             const y = shift > 0 ? (coords.y * per + j) * block : coords.y >> -shift;
-            let sum = 0, files = 0;
-            for (let dx = 0; dx < block; dx++) {
-              for (let dy = 0; dy < block; dy++) {
-                const count = index.cells[`${x + dx}/${y + dy}`];
-                if (count !== undefined) { files++; sum += count; }
-              }
-            }
-            const half = block >> 1;
-            const level = !files && isOutside(x + half, y + half) ? 'out' : dataLevel(sum && Math.ceil(sum / (block * block)));
+            const sum = totals ? totals.get(x * N + y) : index.cells[`${x}/${y}`];
+            const level = sum === undefined && isOutside(x + half, y + half) ? 'out' : dataLevel(Math.ceil((sum ?? 0) / (block * block)));
             if (level === 'some') continue;
             ctx.globalAlpha = STYLE[level][2];
             ctx.fillStyle = ink;

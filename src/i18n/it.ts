@@ -20,7 +20,7 @@ export const it = {
     /** Sigla mostrata sul bottone: la lingua a cui si passa */
     switchCode: 'EN',
     /** Nome di una lingua, per dire in che lingua è scritta una segnalazione */
-    name: { it: 'italiano', en: 'inglese' } as Record<'it' | 'en', string>,
+    name: { it: 'italiano', en: 'inglese' } satisfies Record<'it' | 'en', string>,
   },
   common: {
     cancel: 'Annulla',
@@ -160,27 +160,27 @@ export const it = {
       slope: 'Salita o discesa ripida',
       crossing: 'Attraversamento difficile',
       other: 'Altro ostacolo',
-    } as Record<ReportCategory, string>,
+    } satisfies Record<ReportCategory, string>,
     status: {
       unverified: 'Da controllare',
       verified: 'Controllata sul posto',
       resolved: 'Risolta',
-    } as Record<VerificationStatus, string>,
+    } satisfies Record<VerificationStatus, string>,
     certainty: {
       known_obstacle: 'Ostacolo noto',
       possible_issue: 'Possibile difficoltà',
       positive_info: 'Elemento utile',
       info: 'Informazioni mancanti',
-    } as Record<Certainty, string>,
+    } satisfies Record<Certainty, string>,
     certaintyHint: {
       known_obstacle: "Secondo OpenStreetMap qui c'è un ostacolo per la sedia a rotelle.",
       possible_issue: 'Potrebbe essere una difficoltà: conviene controllare sul posto.',
       positive_info: 'Aiuta il passaggio, ma non garantisce che tutto il tratto sia accessibile.',
       info: 'Mancano le informazioni per capire se si passa.',
-    } as Record<Certainty, string>,
+    } satisfies Record<Certainty, string>,
     severity: {
       low: 'Bassa', medium: 'Media', high: 'Alta', unknown: 'Non indicata',
-    } as Record<Severity, string>,
+    } satisfies Record<Severity, string>,
   },
   report: {
     passable: { blocks: 'No, blocca il passaggio', hard: 'Sì, con difficoltà', unknown: 'Non lo so' },

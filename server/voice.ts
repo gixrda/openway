@@ -116,9 +116,6 @@ async function parseAudioUpload(request: Request): Promise<{ file: File; languag
   return { file: new File([file], `recording.${format.extension}`, { type }), language };
 }
 
-/** Retained for callers that only need the validated recording. */
-export async function readAudioUpload(request: Request): Promise<File> { return (await parseAudioUpload(request)).file; }
-
 export function speechText(input: unknown): string {
   const text = input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>).text : undefined;
   if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, m().speakEmpty);

@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { notSure, REPORT_CATEGORIES, type Report, type ReportCategory, type ReportDraft, type ServerStatus } from '../../shared/types.ts';
 import { api } from '../api.ts';
 import { getLang, useT } from '../i18n/index.ts';
@@ -47,37 +47,52 @@ export function ReportPanel(p: Props) {
   const [busy, setBusy] = useState<'analyze' | 'send' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<Report | null>(null);
+  const revision = useRef(0);
+  const photoRequest = useRef(0);
+  const [readingPhoto, setReadingPhoto] = useState(false);
   const tooShort = description.trim().length < 10;
   
   // Cambiare testo o foto annulla la lettura: quella salvata deve corrispondere a ciò che si invia.
   const resetDraft = () => { setDraft(null); setAnswer(null); setCategory(''); };
-  const setDescription = (v: string) => { setDescriptionRaw(v); if (draft) resetDraft(); };
-  const setPhoto = (v: string | null) => { setPhotoRaw(v); if (draft) resetDraft(); };
+  function invalidateDraft() {
+    revision.current++;
+    resetDraft();
+  }
+  const setDescription = (v: string) => { invalidateDraft(); setDescriptionRaw(v); };
+  const setPhoto = (v: string | null) => { invalidateDraft(); setPhotoRaw(v); };
 
   async function pickPhoto(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const id = ++photoRequest.current;
+    invalidateDraft();
+    setReadingPhoto(true);
     try {
-      setPhoto(await toJpegDataUrl(file));
+      const converted = await toJpegDataUrl(file);
+      if (id === photoRequest.current) setPhoto(converted);
     } catch {
-      setError(rp.photoError);
+      if (id === photoRequest.current) setError(rp.photoError);
+    } finally {
+      if (id === photoRequest.current) setReadingPhoto(false);
     }
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || readingPhoto) return;
     if (tooShort) { setError(rp.tooShortError); return; }
     setError(null);
     if (!draft) {
+      const version = revision.current;
       setBusy('analyze');
       try {
         const d = await api.draftReport({ description, ...(photo ? { photo } : {}) });
+        if (version !== revision.current) return;
         setDraft(d);
         setBlocking(d.interpretation.blocking);
       } catch (ex) {
-        setError((ex as Error).message);
+        if (version === revision.current) setError((ex as Error).message);
       } finally { setBusy(null); }
       return;
     }
@@ -213,7 +228,7 @@ export function ReportPanel(p: Props) {
         )}
 
         {error && <p className="msg msg--error" role="alert">{error}</p>}
-        <button type="submit" className="btn btn--accent btn--block" disabled={busy !== null || tooShort || (draft !== null && !p.point)}>
+        <button type="submit" className="btn btn--accent btn--block" disabled={readingPhoto || busy !== null || tooShort || (draft !== null && !p.point)}>
           {cta}
         </button>
         {!busy && (tooShort || (draft && !p.point)) && (

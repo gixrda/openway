@@ -30,7 +30,6 @@ const TILE_PATH = new RegExp(`^/api/osm/${TILE_ZOOM}/(\\d{1,6})/(\\d{1,6})\\.jso
 
 /** Restituisce un handler che gestisce /api/* e risponde false per tutto il resto. */
 export function createApi({ env, reportsFile, osmDir }: ApiOptions) {
-  const reports = createReportStore(reportsFile);
   // Solo le otto risposte recenti, per al massimo 2 MiB di dati originali ciascuna.
   const compressedTiles = new Map<string, { original: Buffer; zipped: Buffer }>();
 
@@ -51,6 +50,7 @@ export function createApi({ env, reportsFile, osmDir }: ApiOptions) {
     return zipped;
   }
 
+  const reports = createReportStore(reportsFile);
   const geocodeCache = new Map<string, GeocodeResult[]>();
   let lastNominatim = 0;
 

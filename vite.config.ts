@@ -1,5 +1,7 @@
 import react from '@vitejs/plugin-react';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
+import { join } from 'node:path';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv, type Plugin, type UserConfig } from 'vite';
 import { createApi } from './server/api.ts';
@@ -75,6 +77,21 @@ export default defineConfig(({ mode }): UserConfig => {
     build: { rollupOptions: { input: { app: `${root}index.html`, landing: `${root}landing/index.html` }, output } },
     plugins: [
       react(),
+      {
+        name: 'openway-risorse-gzip',
+        apply: 'build',
+        async writeBundle({ dir }, bundle) {
+          if (!dir) return;
+          for (const name of Object.keys(bundle)) {
+            if (!/\.(js|css)$/.test(name)) continue;
+            // Solo a scrittura finita Vite ha sostituito tutti i riferimenti agli asset.
+            const path = join(dir, name);
+            const source = await readFile(path);
+            const compressed = gzipSync(source);
+            if (compressed.length < source.length) await writeFile(path + '.gz', compressed);
+          }
+        },
+      },
       {
         // Le API girano nello stesso processo di Vite: un solo comando (npm run dev) per la demo.
         name: 'openway-api',

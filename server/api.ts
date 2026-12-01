@@ -1,3 +1,4 @@
+import { createGeocodeQueue } from '../shared/geocodeQueue.ts';
 import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -52,34 +53,28 @@ export function createApi({ env, reportsFile, osmDir }: ApiOptions) {
   }
 
   const reports = createReportStore(reportsFile);
-  const geocodeCache = new Map<string, GeocodeResult[]>();
-  let lastNominatim = 0;
+  const enqueue = createGeocodeQueue();
 
   async function geocode(q: string): Promise<GeocodeResult[]> {
     // I nomi dei luoghi arrivano nella lingua della richiesta: la cache è separata per lingua.
     const lang = currentLang();
     const key = `${lang}:${q.trim().toLowerCase()}`;
     if (q.trim().length < 3) throw new HttpError(400, m().geocodeShort);
-    const hit = geocodeCache.get(key);
-    if (hit) return hit;
-    // Policy Nominatim: massimo 1 richiesta al secondo, User-Agent identificativo, niente autocompletamento.
-    const wait = lastNominatim + 1000 - Date.now();
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    lastNominatim = Date.now();
-    // Nominatim accetta un riquadro e un elenco di Paesi (Italia e Città del Vaticano): il confine vero si applica ai risultati.
-    const [s, w, n, e] = REGION_BOUNDS;
-    const url = `https://nominatim.openstreetmap.org/search?${new URLSearchParams({
-      q, format: 'jsonv2', limit: '8', viewbox: `${w},${n},${e},${s}`, bounded: '1', countrycodes: 'it,va', 'accept-language': lang,
-    })}`;
-    const down = m().geocodeDown;
-    const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(10_000) })
-      .catch(() => { throw new HttpError(503, down); });
-    if (!res.ok) throw new HttpError(503, down);
-    const json = await res.json() as { display_name: string; lat: string; lon: string }[];
-    const results = json.map((r) => ({ label: r.display_name, lat: Number(r.lat), lng: Number(r.lon) }))
-      .filter((r) => inArea(r.lat, r.lng)).slice(0, 5);
-    geocodeCache.set(key, results);
-    return results;
+    return enqueue(key, async () => {
+      // Nominatim accetta un riquadro e un elenco di Paesi (Italia e Città del Vaticano): il confine vero si applica ai risultati.
+      const [s, w, n, e] = REGION_BOUNDS;
+      const url = `https://nominatim.openstreetmap.org/search?${new URLSearchParams({
+        q, format: 'jsonv2', limit: '8', viewbox: `${w},${n},${e},${s}`, bounded: '1', countrycodes: 'it,va', 'accept-language': lang,
+      })}`;
+      const down = m().geocodeDown;
+      const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(10_000) })
+        .catch(() => { throw new HttpError(503, down); });
+      if (!res.ok) throw new HttpError(503, down);
+      const json = await res.json() as { display_name: string; lat: string; lon: string }[];
+      const results = json.map((r) => ({ label: r.display_name, lat: Number(r.lat), lng: Number(r.lon) }))
+        .filter((r) => inArea(r.lat, r.lng)).slice(0, 5);
+      return results;
+    });
   }
 
   /** Ogni richiesta gira nella lingua chiesta dall'interfaccia (Accept-Language): la leggono i messaggi in server/messages.ts. */

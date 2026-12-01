@@ -100,17 +100,16 @@ function SearchBox({ onPick, inputRef, compact }: { onPick: (r: GeocodeResult) =
   );
 }
 
-/** true sotto i 768 px: il nome dell'apertura va su due righe per restare leggibile. */
-function useNarrow(): boolean {
-  const query = '(max-width: 767px)';
-  const [narrow, setNarrow] = useState(() => window.matchMedia(query).matches);
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
     const mq = window.matchMedia(query);
-    const on = () => setNarrow(mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
-  return narrow;
+    const update = () => setMatches(mq.matches);
+    mq.addEventListener('change', update);
+    update();
+    return () => mq.removeEventListener('change', update);
+  }, [query]);
+  return matches;
 }
 
 export function Hero({ features, reports }: { features: OsmFeature[]; reports: Report[] }) {
@@ -119,7 +118,8 @@ export function Hero({ features, reports }: { features: OsmFeature[]; reports: R
   const about = useT().route.about;
   const [map, setMap] = useState<L.Map | null>(null);
   const [exploring, setExploring] = useState(false);
-  const narrow = useNarrow();
+  // Sotto i 768 px il nome dell'apertura va su due righe per restare leggibile.
+  const narrow = useMediaQuery('(max-width: 767px)');
   const [destination, setDestination] = useState<GeocodeResult | null>(null);
   const heroRef = useRef<HTMLElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -132,7 +132,7 @@ export function Hero({ features, reports }: { features: OsmFeature[]; reports: R
   const { alerts, nearby } = useAlerts(route, features, reports);
 
   // The Living Line gira da sola finché nessuno tocca la mappa; la scelta di chi usa la pagina ha sempre la precedenza.
-  const reduceMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const [userPaused, setUserPaused] = useState(false);
   const fork = useMemo(() => (route ? bestFork(route.coords, features) : { at: 0.45, branches: [] }), [route, features]);
   const branches = fork.branches;

@@ -20,7 +20,13 @@ async function json<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export const staticRoutes = () => (recorded ??= json<RecordedRoutes>('data/routes-recorded.json'));
+export function staticRoutes(): Promise<RecordedRoutes> {
+  recorded ??= json<RecordedRoutes>('data/routes-recorded.json').catch((error: unknown) => {
+    recorded = null;
+    throw error;
+  });
+  return recorded;
+}
 
 // Policy Nominatim: al massimo 1 richiesta al secondo, solo all'invio (niente autocompletamento), risultati in cache.
 const cache = new Map<string, GeocodeResult[]>();

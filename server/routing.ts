@@ -95,8 +95,9 @@ export async function snapToNetwork(p: Point): Promise<{ lat: number; lng: numbe
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
-    const json = await res.json() as { edges?: { correlated_lat: number; correlated_lon: number; distance: number }[] }[];
-    const e = json[0]?.edges?.reduce((a, b) => (b.distance < a.distance ? b : a));
+    type LocatedEdge = { correlated_lat: number; correlated_lon: number; distance: number };
+    const json = await res.json() as { edges?: LocatedEdge[] }[];
+    const e = json[0]?.edges?.reduce<LocatedEdge | undefined>((a, b) => (a === undefined || b.distance < a.distance ? b : a), undefined);
     return e ? { lat: e.correlated_lat, lng: e.correlated_lon, distanceM: Math.round(e.distance * 10) / 10 } : { lat: p.lat, lng: p.lng, distanceM: Infinity };
   } catch {
     return null;

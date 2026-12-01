@@ -1,5 +1,4 @@
 import { distToLine, distToSegment, projector, type XY } from '../../shared/geo.ts';
-import { RULES } from '../../shared/rules.ts';
 import { t } from '../i18n/index.ts';
 import { nearM, obstaclePoint } from './reroute.ts';
 import type { LatLngTuple, OsmFeature, Report } from '../../shared/types.ts';
@@ -36,7 +35,6 @@ const ON_M = 1; // scarto massimo tra il percorso e un elemento che gli sta sopr
 const POINT_M = 5; // un nodo (cordolo, barriera…) oltre ON_M ma entro questa distanza è "accanto"
 const LINE_M = 4; // una via mappata che resta entro questa distanza dal percorso senza esserne parte è "accanto"
 const FINE_M = 1; // passo con cui si misura quanta parte di una via mappata coincide con il percorso
-const REPORT_M = 15; // le posizioni scelte dagli utenti sono meno precise
 const STEP_M = 5; // passo di campionamento del percorso
 const GRID_M = 50; // lato delle caselle dell'indice dei campioni
 

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApi } from './api.ts';
+import { prefersGzip } from './encoding.ts';
 import { ensureTiles } from './tiles.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -51,8 +52,15 @@ createServer(async (req, res) => {
       return;
     }
     if (!file.startsWith(dist) || !(await stat(file).then((s) => s.isFile(), () => false))) file = join(dist, 'index.html');
-    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' });
-    createReadStream(file).on('error', () => res.end('Esegui prima "npm run build".')).pipe(res);
+    const compressible = file.startsWith(join(dist, 'assets') + '/') && /\.(js|css)$/.test(file);
+    const zipped = compressible && prefersGzip(req.headers['accept-encoding']?.toString())
+      && await stat(file + '.gz').then((s) => s.isFile(), () => false);
+    res.writeHead(200, {
+      ...SECURITY_HEADERS, 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+      ...(compressible ? { Vary: 'Accept-Encoding' } : {}),
+      ...(zipped ? { 'Content-Encoding': 'gzip' } : {}),
+    });
+    createReadStream(zipped ? file + '.gz' : file).on('error', () => res.end('Esegui prima "npm run build".')).pipe(res);
   } catch {
     // Es. URL con codifica % non valida: risposta 400 invece di un'eccezione che fermerebbe il processo.
     if (!res.headersSent) res.writeHead(400, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });

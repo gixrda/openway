@@ -44,6 +44,18 @@ afterEach(async () => {
 describe('API senza credenziali', () => {
   beforeEach(() => start({}));
 
+  it('serializza le ricerche Nominatim e riusa quelle in corso', async () => {
+    const starts: number[] = [];
+    mockExternal(() => {
+      starts.push(performance.now());
+      return Response.json([]);
+    });
+    const results = await Promise.all(['Pisa', 'Lucca', 'LUCCA'].map((q) => call('/api/geocode?q=' + q)));
+    expect(results.map((response) => response.status)).toEqual([200, 200, 200]);
+    expect(starts).toHaveLength(2);
+    expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(990);
+  });
+
   it('dichiara i fallback attivi', async () => {
     expect(await (await call('/api/status')).json()).toEqual({ routing: 'valhalla', ai: 'fallback', admin: false });
   });

@@ -69,6 +69,7 @@ shared/            tipi e regole condivisi tra browser e server
   region.ts        confini delle 20 regioni italiane, semplificati (generato da scripts/build-region.ts)
   tiles.ts         griglia dei dati OSM: celle, indice, livelli "nessun dato / pochi / di più"
   rules.ts         soglie in metri (anche la distanza massima di un percorso) e regola "questa segnalazione va evitata?"
+  geocodeQueue.ts   cache delle ricerche per lingua e coda per distanziare le chiamate a Nominatim
   geo.ts           proiezione locale, distanza punto-linea
   navigation.ts    istruzioni di svolta posizionate sulla geometria
   lang.ts          lingue dell'interfaccia (it, en) e lettura di Accept-Language
@@ -93,7 +94,7 @@ src/
   styles.css       design system dell'app (variabili CSS, vetro, tema chiaro/scuro)
   markers.css      marker della mappa, condivisi tra app e landing
   landing/         landing page (/landing/, landing/index.html): hero con mappa, demo dei percorsi, testi in copy.it.ts e copy.en.ts
-tests/             Vitest (262 test), senza rete: i servizi esterni sono simulati
+tests/             Vitest (264 test), senza rete: i servizi esterni sono simulati
 scripts/           build-osm (dati di tutta l'Italia), download-osm (dati già pronti), build-region (confine), osm-extract (estratto Geofabrik e osmium), fetch-osm (snapshot demo), check-gemma (prova dal vivo dell'AI)
 Dockerfile         immagine dell'app completa per la demo pubblica (dati OSM scaricati dalla release osm-data)
 ```
@@ -295,5 +296,5 @@ L'accessibilità dei luoghi (`wheelchair=*` su negozi ed edifici) è un livello 
 
 ## Test e verifica
 
-- `npm test`: 262 test Vitest senza rete (servizi esterni simulati). Coprono classificazione OSM, griglia e sentieri, confine regionale, analisi del percorso, routing sicuro e i 7 scenari di ricalcolo, regole, AI e fallback, voce, API.
+- `npm test`: 264 test Vitest senza rete (servizi esterni simulati). Coprono classificazione OSM, griglia e sentieri, confine regionale, analisi del percorso, routing sicuro e i 7 scenari di ricalcolo, regole, AI e fallback, voce, API.
 - Prove dal vivo (non automatizzate nel repository): `npm run check:ai` per Gemma; script Playwright con microfono simulato per dettatura e guida vocale; i cinque percorsi demo del README.

@@ -1,5 +1,5 @@
 import type { Lang } from '../shared/lang.ts';
-import { notSure, REPORT_CATEGORIES, type FollowUpQuestion, type Interpretation, type ReportCategory, type Severity } from '../shared/types.ts';
+import { isReportCategory, notSure, REPORT_CATEGORIES, type FollowUpQuestion, type Interpretation, type ReportCategory, type Severity } from '../shared/types.ts';
 import type { Env } from './errors.ts';
 import { currentLang, m } from './messages.ts';
 
@@ -154,14 +154,14 @@ function validateQuestion(q: unknown): FollowUpQuestion | null {
 export function validateInterpretation(x: unknown): Omit<Interpretation, 'engine' | 'model' | 'note'> | null {
   if (!x || typeof x !== 'object') return null;
   const o = x as Record<string, unknown>;
-  if (!REPORT_CATEGORIES.includes(o.category as ReportCategory)) return null;
+  if (!isReportCategory(o.category)) return null;
   const summary = str(o.summary, 300);
   if (!summary) return null;
   return {
-    category: o.category as ReportCategory,
+    category: o.category,
     obstacle: str(o.obstacle, 60),
     summary,
-    severity: SEVERITIES.includes(o.severity as Severity) ? o.severity as Severity : 'unknown',
+    severity: SEVERITIES.find((severity) => severity === o.severity) ?? 'unknown',
     missing_info: Array.isArray(o.missing_info)
       ? o.missing_info.map((m) => str(m, 120)).filter((m): m is string => m !== null).slice(0, 4)
       : [],

@@ -25,7 +25,8 @@ export function useMapData() {
 export type RouteState =
   | { status: 'idle' | 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; route: RouteResult; recordedAt?: string };
+  | { status: 'ready'; route: RouteResult; source: 'live' | 'cache' }
+  | { status: 'ready'; route: RouteResult; source: 'recording'; recordedAt: string };
 
 // Un percorso contiene testi del server (motivo della scelta, indicazioni di svolta): la cache è separata per lingua.
 const cacheKey = (lang: string, from: LatLngTuple, to: LatLngTuple) => `openway-route:${lang}:${from.join(',')}|${to.join(',')}`;
@@ -48,7 +49,7 @@ export function useRoute(pair: { from: LatLngTuple; to: LatLngTuple } | null, at
     if (!pair) { setState({ status: 'idle' }); return; }
     const key = cacheKey(lang, pair.from, pair.to);
     const hit = readCache(key);
-    if (hit) { setState({ status: 'ready', route: hit }); return; }
+    if (hit) { setState({ status: 'ready', route: hit, source: 'cache' }); return; }
     let live = true;
     setState({ status: 'loading' });
     const [a, b] = [pair.from, pair.to];
@@ -60,13 +61,13 @@ export function useRoute(pair: { from: LatLngTuple; to: LatLngTuple } | null, at
           // I percorsi sono registrati per lingua. Per un ripiego a piedi la landing usa comunque il proprio testo,
           // così l'avviso è lo stesso anche se il servizio ha risposto con parole diverse.
           const route = saved?.mode === 'foot_fallback' && saved.notice ? { ...saved, notice: getCopy().routeCard.recordedFoot } : saved;
-          setState(route ? { status: 'ready', route, recordedAt: r.recordedAt } : { status: 'error', message: getCopy().routeCard.notRecorded });
+          setState(route ? { status: 'ready', route, source: 'recording', recordedAt: r.recordedAt } : { status: 'error', message: getCopy().routeCard.notRecorded });
         })
         .catch((e: Error) => { if (live) setState({ status: 'error', message: e.message }); });
       return () => { live = false; };
     }
     api.route({ lat: a[0], lng: a[1] }, { lat: b[0], lng: b[1] })
-      .then((route) => { if (route.mode === 'wheelchair') writeCache(key, route); if (live) setState({ status: 'ready', route }); })
+      .then((route) => { if (route.mode === 'wheelchair') writeCache(key, route); if (live) setState({ status: 'ready', route, source: 'live' }); })
       .catch((e: Error) => { if (live) setState({ status: 'error', message: e.message }); });
     return () => { live = false; };
   }, [from, to, attempt, lang]); // la coppia è confrontata per valore, non per riferimento; al cambio lingua si ricalcola

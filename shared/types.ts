@@ -43,9 +43,11 @@ export const REPORT_CATEGORIES = [
   'steps', 'kerb', 'obstructed_sidewalk', 'uneven_surface', 'slope', 'crossing', 'other',
 ] as const;
 export type ReportCategory = (typeof REPORT_CATEGORIES)[number];
+export const isReportCategory = (value: unknown): value is ReportCategory => REPORT_CATEGORIES.some((category) => category === value);
 
 export const VERIFICATION_STATUSES = ['unverified', 'verified', 'resolved'] as const;
 export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number];
+export const isVerificationStatus = (value: unknown): value is VerificationStatus => VERIFICATION_STATUSES.some((status) => status === value);
 
 export type Severity = 'low' | 'medium' | 'high' | 'unknown';
 

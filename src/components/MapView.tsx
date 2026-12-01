@@ -5,7 +5,7 @@ import { REGION_BOUNDS } from '../../shared/area.ts';
 import type { OsmIndex } from '../../shared/tiles.ts';
 import type { LatLngTuple, OsmFeature, Report, RouteResult } from '../../shared/types.ts';
 import { osmLabel, useLang, useT } from '../i18n/index.ts';
-import { CATEGORY_ICON } from '../lib/labels.ts';
+import { CATEGORY_ICON, CERTAINTY_CLASS } from '../lib/labels.ts';
 import type { RouteAlert } from '../lib/alerts.ts';
 import { iconSvg, type IconName } from '../lib/icons.ts';
 import { FEATURE_ZOOM, type Bounds } from '../lib/osmTiles.ts';
@@ -46,7 +46,6 @@ interface Props {
   onSelect: (s: Selection) => void;
 }
 
-const CERTAINTY_CLASS = { known_obstacle: 'known', possible_issue: 'possible', positive_info: 'positive', info: 'info' } as const;
 const iconCache = new Map<string, L.DivIcon>();
 
 function divIcon(key: string, html: string, size: [number, number], anchor: [number, number]): L.DivIcon {
@@ -87,6 +86,18 @@ const LINE_STYLE: Record<string, L.PathOptions> = {
 
 function MapEvents({ pickMode, onPick }: Pick<Props, 'pickMode' | 'onPick'>) {
   useMapEvents({ click: (e) => { if (pickMode) onPick({ lat: e.latlng.lat, lng: e.latlng.lng }); } });
+  return null;
+}
+
+/** MapContainer fissa le opzioni iniziali: classe e nome vanno aggiornati sul contenitore Leaflet. */
+function MapPresentation({ picking, label }: { picking: boolean; label: string }) {
+  const map = useMap();
+  useEffect(() => {
+    const container = map.getContainer();
+    container.classList.toggle('map--picking', picking);
+    container.setAttribute('role', 'region');
+    container.setAttribute('aria-label', label);
+  }, [map, picking, label]);
   return null;
 }
 
@@ -170,9 +181,9 @@ export function MapView(p: Props) {
       maxBounds={[[rs - pad, rw - pad], [rn + pad, re + pad]]}
       preferCanvas
       zoomControl={false}
-      className={`map${p.pickMode ? ' map--picking' : ''}`}
-      aria-label={t.map.label}
+      className="map"
     >
+      <MapPresentation picking={p.pickMode !== null} label={t.map.label} />
       {/* Mappa vettoriale di OpenFreeMap; se non è disponibile, le tile OpenStreetMap desaturate via CSS (.tiles). */}
       <BaseMap className="basemap" rasterClassName="tiles" />
       {/* Leaflet legge i titoli solo alla creazione: con la chiave il controllo viene ricreato al cambio lingua. */}

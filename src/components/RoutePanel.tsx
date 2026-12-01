@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { LatLngTuple, OsmFeature, RouteResult } from '../../shared/types.ts';
 import { osmLabel, useT, type Strings } from '../i18n/index.ts';
-import { routeAlerts, type RouteAlert } from '../lib/alerts.ts';
+import { routeAlerts } from '../lib/alerts.ts';
 import { formatDistance, formatDuration, type RouteAnalysis } from '../lib/analysis.ts';
 import { compareRoutes } from '../lib/compare.ts';
 import { verdictOf } from '../lib/verdict.ts';

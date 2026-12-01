@@ -44,9 +44,13 @@ export const it = {
   routeCard: {
     title: 'Percorso di esempio',
     place: 'Via Roma, zona universitaria',
-    loading: 'Calcolo il percorso di esempio…',
-    error: 'Il servizio dei percorsi non risponde in questo momento. Sulla mappa restano gli ostacoli conosciuti.',
+    loading: STATIC ? 'Carico il percorso di esempio registrato…' : 'Calcolo il percorso di esempio…',
+    error: STATIC
+      ? 'Il percorso registrato non è disponibile in questo momento. Sulla mappa restano gli ostacoli conosciuti.'
+      : 'Il servizio dei percorsi non risponde in questo momento. Sulla mappa restano gli ostacoli conosciuti.',
     note: 'Calcolato ora per sedia a rotelle e confrontato con OpenStreetMap. Nessun tratto è stato controllato di persona.',
+    noteCached: 'Percorso per sedia a rotelle già calcolato in questa sessione e confrontato con OpenStreetMap. Nessun tratto è stato controllato di persona.',
+    notePending: 'Gli ostacoli mappati provengono da OpenStreetMap. Nessun tratto è stato controllato di persona.',
     /** Sulla landing statica il percorso non è calcolato al momento: è quello registrato */
     noteRecorded: 'Percorso per sedia a rotelle confrontato con OpenStreetMap. Nessun tratto è stato controllato di persona.',
     recorded: (date: string) => `Versione dimostrativa: percorso registrato il ${date}, senza calcolo dal vivo su questa pagina.`,
@@ -167,10 +171,14 @@ export const it = {
   },
   demo: {
     title: 'Prova un percorso {pin} reale',
-    lead: 'Cinque tragitti della zona universitaria, gli stessi usati per la demo del progetto. Scegline uno: il percorso viene calcolato adesso, gli ostacoli sono quelli mappati in OpenStreetMap e nessuno è stato controllato sul posto.',
+    lead: STATIC
+      ? 'Cinque tragitti registrati nella zona universitaria, gli stessi usati per la demo del progetto. Scegline uno per vedere il percorso. Gli ostacoli sono quelli mappati in OpenStreetMap e nessuno è stato controllato sul posto.'
+      : 'Cinque tragitti della zona universitaria, gli stessi usati per la demo del progetto. Scegline uno per vedere il percorso. Gli ostacoli sono quelli mappati in OpenStreetMap e nessuno è stato controllato sul posto.',
     pick: 'Scegli un tragitto',
-    loading: 'Calcolo il percorso…',
-    error: 'Il servizio dei percorsi non risponde. Riprova tra poco oppure apri il tragitto direttamente nell’app.',
+    loading: STATIC ? 'Carico il percorso registrato…' : 'Calcolo il percorso…',
+    error: STATIC
+      ? 'Il percorso registrato non è disponibile. Riprova tra poco oppure apri il tragitto direttamente nell’app.'
+      : 'Il servizio dei percorsi non risponde. Riprova tra poco oppure apri il tragitto direttamente nell’app.',
     retry: 'Riprova',
     open: 'Apri questo percorso in OpenWay',
     alertsTitle: 'Lungo il percorso',

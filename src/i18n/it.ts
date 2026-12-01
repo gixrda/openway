@@ -234,7 +234,7 @@ export const it = {
     /** Lingua in cui è stata scritta la segnalazione, mostrata solo se diversa da quella dell'interfaccia */
     writtenIn: (language: string) => `Scritta in ${language}: il testo è riportato così com'è.`,
     notPassable: 'Non si passa',
-    notPassableRest: (byUser: boolean) => ` con la sedia a rotelle, secondo ${byUser ? 'chi ha segnalato' : "l'analisi della segnalazione"}. I percorsi lo evitano.`,
+    notPassableRest: (byUser: boolean, avoid: boolean) => ` con la sedia a rotelle, secondo ${byUser ? 'chi ha segnalato' : "l'analisi della segnalazione"}.${avoid ? ' Il calcolo cerca di evitare il punto.' : ''}`,
     unverifiedNote: "Segnalata da un utente: nessuno l'ha ancora controllata di persona.",
     photoAlt: "Foto dell'ostacolo allegata da chi segnala",
     moderatorActions: 'Azioni moderatore',

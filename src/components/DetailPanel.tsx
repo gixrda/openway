@@ -64,7 +64,7 @@ function ReportDetail({ report, status, onUpdated }: { report: Report; status: S
         <span className="muted">{d.reportedOn(formatDate(report.createdAt))}</span>
       </p>
       {report.blocking === true && (
-        <p className="msg msg--warn"><strong>{d.notPassable}</strong>{d.notPassableRest(report.blockingSource === 'user')}</p>
+        <p className="msg msg--warn"><strong>{d.notPassable}</strong>{d.notPassableRest(report.blockingSource === 'user', report.status !== 'resolved' && report.impact === 'avoid')}</p>
       )}
       {report.status === 'unverified' && (
         <p className="msg msg--warn">{d.unverifiedNote}</p>

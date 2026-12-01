@@ -225,7 +225,7 @@ export const en: Strings = {
     reportedOn: (date: string) => `Reported on ${date}`,
     writtenIn: (language: string) => `Written in ${language}: the text is shown as it was sent.`,
     notPassable: 'Not passable',
-    notPassableRest: (byUser: boolean) => ` in a wheelchair, according to ${byUser ? 'the person who reported it' : 'the analysis of the report'}. Routes avoid it.`,
+    notPassableRest: (byUser: boolean, avoid: boolean) => ` in a wheelchair, according to ${byUser ? 'the person who reported it' : 'the analysis of the report'}.${avoid ? ' Routing tries to avoid this point.' : ''}`,
     unverifiedNote: 'Reported by a user: nobody has checked it in person yet.',
     photoAlt: 'Photo of the obstacle attached by the reporter',
     moderatorActions: 'Moderator actions',

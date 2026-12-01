@@ -16,6 +16,12 @@ const MAX_PHOTO_BYTES = 1_500_000;
 const DRAFT_TTL_MS = 30 * 60_000;
 const MAX_DRAFTS = 200;
 
+type Submission = Pick<Report, 'description' | 'lat' | 'lng'>;
+
+function sameSubmission(a: Submission, b: Submission): boolean {
+  return a.description === b.description && Math.abs(a.lat - b.lat) < 5e-5 && Math.abs(a.lng - b.lng) < 5e-5;
+}
+
 function parseDescription(description: unknown): string {
   if (typeof description !== 'string' || description.trim().length < 10) {
     throw new HttpError(400, m().descShort);
@@ -37,13 +43,20 @@ function parsePhoto(photo: unknown): Photo | undefined {
 // passare a Supabase/Postgres + storage se l'app va pubblicata con più utenti reali.
 export function createReportStore(file: string) {
   let cache: Report[] | null = null;
+  let loading: Promise<Report[]> | null = null;
   let queue = Promise.resolve();
+  const pending = new Map<Submission, Promise<void>>();
   const photoDir = join(dirname(file), 'photos');
   // Bozze in memoria: l'interpretazione mostrata a chi segnala è la stessa che viene salvata, senza fidarsi del client.
   const drafts = new Map<string, { description: string; interpretation: Interpretation; photo?: Photo; expires: number }>();
 
   async function all(): Promise<Report[]> {
     if (cache) return cache;
+    loading ??= load().finally(() => { loading = null; });
+    return loading;
+  }
+
+  async function load(): Promise<Report[]> {
     try {
       cache = JSON.parse(await readFile(file, 'utf8')) as Report[];
     } catch (e) {
@@ -76,7 +89,12 @@ export function createReportStore(file: string) {
     return { draftId, interpretation };
   }
 
-  async function create(input: unknown, env: Env): Promise<Report> {
+  function create(input: unknown, env: Env): Promise<Report> {
+    let release: (() => void) | undefined;
+    return createReport(input, env, (unlock) => { release = unlock; }).finally(() => release?.());
+  }
+
+  async function createReport(input: unknown, env: Env, onDone: (unlock: () => void) => void): Promise<Report> {
     const { lat, lng, description, category, draftId, answer, blocking } = (input ?? {}) as Record<string, unknown>;
     if (!inArea(lat, lng)) throw new HttpError(400, m().reportOutside);
     const text = parseDescription(description);
@@ -84,10 +102,19 @@ export function createReportStore(file: string) {
     if (category !== undefined && category !== null && category !== '' && !userCategory) {
       throw new HttpError(400, m().badCategory);
     }
+    const submission = { description: text, lat: lat as number, lng: lng as number };
+    // Solo gli invii che potrebbero essere doppioni aspettano l'esito del primo.
+    const matching = () => [...pending].find(([other]) => sameSubmission(other, submission));
+    for (let active = matching(); active; active = matching()) await active[1];
+    pending.set(submission, new Promise<void>((resolve) => {
+      onDone(() => {
+        pending.delete(submission);
+        resolve();
+      });
+    }));
     const reports = await all();
     // Protezione da doppio invio: stesso testo, stesso punto, meno di 2 minuti fa.
-    const dup = reports.find((r) => r.description === text && Math.abs(r.lat - (lat as number)) < 5e-5
-      && Math.abs(r.lng - (lng as number)) < 5e-5 && Date.now() - Date.parse(r.createdAt) < 120_000);
+    const dup = reports.some((r) => sameSubmission(r, submission) && Date.now() - Date.parse(r.createdAt) < 120_000);
     if (dup) throw new HttpError(409, m().duplicate);
 
     const draft = typeof draftId === 'string' ? drafts.get(draftId) : undefined;
@@ -106,11 +133,11 @@ export function createReportStore(file: string) {
     const finalBlocking = userBlocking ? blocking : interpretation.blocking;
     const finalCategory = userCategory ?? interpretation.category;
     // Le coordinate vengono solo dalla mappa; il punto agganciato alla rete serve per escludere il tratto giusto.
-    const snap = await snapToNetwork({ lat: lat as number, lng: lng as number });
+    const snap = await snapToNetwork(submission);
     const report: Report = {
       id: randomUUID(),
-      lat: lat as number,
-      lng: lng as number,
+      lat: submission.lat,
+      lng: submission.lng,
       description: text,
       category: finalCategory,
       categorySource: userCategory ? 'user' : 'interpretation',

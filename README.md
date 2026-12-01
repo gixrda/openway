@@ -110,7 +110,7 @@ Da sapere prima di rendere pubblica una demo:
 
 - Con le chiavi impostate, chiunque apra la demo consuma i crediti di Gemma ed ElevenLabs di chi le ha messe. Senza chiavi l'app funziona con i ripieghi dichiarati (regole a parole chiave, voce disattivata).
 - Senza `ADMIN_TOKEN` nessuno può segnare una segnalazione come controllata o risolta: quelle bloccanti restano evitate dai percorsi.
-- Valhalla e Nominatim sono istanze pubbliche a uso moderato: vanno bene per una demo, non per molto traffico.
+- Valhalla e Nominatim sono istanze pubbliche a uso moderato: vanno bene per una demo, non per molto traffico. Il server manda ai server di routing di FOSSGIS al massimo una richiesta al secondo, come chiedono le loro condizioni d'uso: un percorso arriva in 2-5 secondi e chi calcola insieme ad altri aspetta il proprio turno (tre persone nello stesso istante: fino a 12 secondi).
 - Per aggiornare i dati OSM serve un nuovo build dell'immagine senza cache degli strati (o dopo un nuovo commit): è il build che li scarica dalla release.
 
 Dopo il deploy, scrivi l'indirizzo della demo in `DEMO_URL` (`src/landing/env.ts`): la landing su GitHub Pages lo usa per i bottoni "Apri OpenWay" e per aprire nell'app i tragitti demo. Finché è vuoto, quei bottoni portano alle istruzioni di installazione.
@@ -199,14 +199,14 @@ Demo in 3 minuti: link 5 (spiega la scelta) → link 3 (limite dichiarato) → l
 | `npm run dev` | Vite + API nello stesso processo (`-- --host` per la rete locale) |
 | `npm run build` | type-check (`tsc -b`) e build del frontend in `dist/` |
 | `npm start` | server Node di produzione: API + `dist/` |
-| `npm test` | 262 test Vitest (dati OSM e griglia, confine regionale, analisi e confronto percorsi, routing sicuro, ricalcolo, AI e fallback, voce, API, lingue) |
+| `npm test` | 280 test Vitest (dati OSM e griglia, confine regionale, analisi e confronto percorsi, routing sicuro, ricalcolo, AI e fallback, voce, API, lingue) |
 | `npm run typecheck` | solo type-check |
 | `npm run check:ai` | prova dal vivo di Gemma su segnalazioni di esempio (richiede la chiave) |
 | `npm run osm:download` | scarica i dati OpenStreetMap di tutta l'Italia già pronti (release `osm-data`, ~125 MB compressi, ~0,8 GB su disco) in `server/data/osm-tiles/` |
 | `npm run osm:build` | ricostruisce gli stessi dati dall'estratto dell'Italia (2,3 GB, da Geofabrik o da OpenStreetMap France, scaricato in `.cache/osm/`; circa un minuto dopo il download); richiede `osmium-tool`; `-- --refresh` riscarica l'estratto; `OSM_EXTRACT_URL` indica un'altra sorgente |
 | `npm run osm:region` | rigenera il confine semplificato dell'Italia (`shared/region.ts`) dallo stesso estratto |
 | `npm run fetch:osm` | riscarica lo snapshot demo della zona universitaria di Pisa (una sola richiesta a Overpass), usato quando mancano i dati regionali |
-| `npm run record:routes` | registra i percorsi dei tragitti demo per la landing statica, una volta per lingua (`server/data/routes-recorded.json`; 10 richieste ai servizi pubblici di routing) |
+| `npm run record:routes` | registra i percorsi dei tragitti demo per la landing statica, una volta per lingua (`server/data/routes-recorded.json`; da 20 a 40 richieste ai servizi pubblici di routing, una al secondo) |
 | `npm run build:pages` | build statico della landing per GitHub Pages in `dist-pages/` (`npm run preview:pages` per provarlo in locale) |
 
 Lint non configurato (scelta per ridurre le dipendenze); TypeScript in modalità `strict`. Le dipendenze a runtime sono otto: le ultime due, `maplibre-gl` e `@maplibre/maplibre-gl-leaflet`, servono alla mappa vettoriale e vengono scaricate dal browser a parte, solo quando compare una mappa (circa 450 kB compressi).
@@ -219,7 +219,7 @@ Lint non configurato (scelta per ridurre le dipendenze); TypeScript in modalità
 - **Dove i dati sono pochi lo si vede.** Solo 4.641 celle su 64.157 (i centri delle città) hanno almeno 50 elementi utili; 16.632 non ne hanno nessuno. La mappa tratteggia le zone con pochi dati o nessuno, una riga di testo dice quanti elementi ci sono nella zona guardata, e l'esito di un percorso avvisa quando si conosce il fondo per meno del 25% del tragitto.
 - **Senza i dati completi l'app parte lo stesso** con lo snapshot demo della zona universitaria di Pisa (`server/data/osm-pisa.json`, 24/10/2026, 1158 elementi) e lo dichiara nella legenda. I dati completi si pubblicano come allegato della release `osm-data`, rigenerato ogni lunedì da `.github/workflows/osm-data.yml`.
 - **Mappa di base**: [OpenFreeMap](https://openfreemap.org), stile "Liberty", disegnata nel browser da MapLibre GL (dati OpenStreetMap, © OpenMapTiles). Gratuita, senza chiave né registrazione, ma senza garanzie di servizio: se non risponde, o se il browser non ha WebGL, l'app torna da sola alle tile raster di OpenStreetMap desaturate via CSS. Nel tema scuro la stessa mappa viene invertita via CSS.
-- **Valhalla** (istanza pubblica FOSSGIS): percorsi, istruzioni di svolta, aggancio delle segnalazioni alla rete pedonale. **Nominatim**: ricerca indirizzi (1 richiesta al secondo, limitata all'Italia). **OSRM** (FOSSGIS): ripiego pedonale, dichiarato.
+- **Valhalla** (istanza pubblica FOSSGIS): percorsi, istruzioni di svolta, aggancio delle segnalazioni alla rete pedonale. **Nominatim**: ricerca indirizzi (1 richiesta al secondo, limitata all'Italia). **OSRM** (FOSSGIS): ripiego pedonale, dichiarato. Verso Valhalla e OSRM il server manda in tutto una richiesta al secondo (`server/fossgis.ts`).
 - **Gemma 4** via Google AI Studio: lettura delle segnalazioni, risposta in JSON validata lato server.
 - **ElevenLabs**: Scribe v2 (trascrizione) e Flash v2.5 (sintesi), solo tramite il server. Nessun audio o trascrizione viene conservato.
 
@@ -236,6 +236,7 @@ Le segnalazioni sono salvate in `server/data/reports.json` e le foto in `server/
 - OpenRouteService e Ollama sono coperti dai test con risposte simulate ma non provati contro i servizi reali.
 - Persistenza su file: adatta a una demo, non a più istanze o a molti utenti. Nessuna autenticazione, un solo codice moderatore condiviso.
 - Solo l'Italia (confini delle 20 regioni semplificati, con 2 km di margine; San Marino è fuori) e percorsi fino a 10 km in linea d'aria: ogni percorso candidato viene verificato tratto per tratto su un'istanza pubblica di Valhalla con limiti d'uso.
+- Una richiesta al secondo ai server di routing pubblici, per tutti insieme: un percorso richiede da 3 a 5 richieste, quindi 2-5 secondi a server libero (prima meno di un secondo) e di più quando calcolano più persone; se l'attesa supererebbe i 10 secondi l'app risponde subito che il servizio è molto usato. Misure in [ARCHITECTURE.md](ARCHITECTURE.md#una-richiesta-al-secondo-ai-server-di-routing).
 - Fuori dai centri delle città OpenStreetMap ha pochi dati sull'accessibilità: lì "nessun ostacolo noto" vuol dire soprattutto "nessun dato". I percorsi demo e le verifiche più accurate restano quelli di Pisa; nelle altre città l'app è stata provata solo su qualche percorso.
 - I sentieri (`highway=path` senza indizi urbani, regola in `shared/osmClassify.ts`) non sono disegnati sulla mappa: compaiono solo se il percorso calcolato ne usa uno.
 

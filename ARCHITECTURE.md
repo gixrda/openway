@@ -77,6 +77,7 @@ server/
   api.ts           handler HTTP /api/* (usato da Vite in dev e da index.ts in produzione)
   routing.ts       Valhalla (3 alternative, marciapiedi e vie pedonali a metà costo, istruzioni nella lingua della richiesta, esclusioni), ORS, OSRM, aggancio alla rete (/locate)
   safety.ts        classificazione dei tratti (pedonale, marciapiede, carreggiata, scale) e scelta dell'alternativa
+  fossgis.ts       coda unica verso i server di routing FOSSGIS (Valhalla e OSRM): una richiesta al secondo
   reports.ts       bozze, creazione, foto, stati; persistenza su file con scritture atomiche
   ai.ts            prompt, chiamata a Gemma (Google o Ollama), validazione del JSON, fallback a regole
   voice.ts         trascrizione e sintesi ElevenLabs con limiti e controlli sul file audio
@@ -93,7 +94,7 @@ src/
   styles.css       design system dell'app (variabili CSS, vetro, tema chiaro/scuro)
   markers.css      marker della mappa, condivisi tra app e landing
   landing/         landing page (/landing/, landing/index.html): hero con mappa, demo dei percorsi, testi in copy.it.ts e copy.en.ts
-tests/             Vitest (262 test), senza rete: i servizi esterni sono simulati
+tests/             Vitest (280 test), senza rete: i servizi esterni sono simulati
 scripts/           build-osm (dati di tutta l'Italia), download-osm (dati già pronti), build-region (confine), osm-extract (estratto Geofabrik e osmium), fetch-osm (snapshot demo), check-gemma (prova dal vivo dell'AI)
 Dockerfile         immagine dell'app completa per la demo pubblica (dati OSM scaricati dalla release osm-data)
 ```
@@ -110,7 +111,8 @@ sequenceDiagram
   S->>S: segnalazioni "da evitare" non risolte nella zona → aree escluse (5 m attorno al punto agganciato)
   S->>V: /route pedestrian/wheelchair, sidewalk_factor e walkway_factor 0,5, alternates=2, language it-IT, exclude_polygons
   V-->>S: fino a 3 percorsi con istruzioni
-  loop per ogni percorso
+  Note over S,V: ogni richiesta a Valhalla aspetta il suo turno in coda: una al secondo (fossgis.ts)
+  loop per ogni percorso che può ancora essere scelto
     S->>V: /trace_attributes (tipo di via, marciapiede, id della way), interpolation_distance 0
     V-->>S: tratti riconosciuti con la loro geometria
     S->>S: valgono solo i tratti che stanno sul percorso (scarto ≤ 1 m); il resto del percorso è "non verificato"
@@ -124,6 +126,40 @@ sequenceDiagram
 ```
 
 Catena dei servizi: OpenRouteService (se c'è la chiave) → Valhalla → OSRM pedonale, dichiarato come *non calcolato per sedia a rotelle*. Un "nessun percorso per sedia a rotelle" è un risultato, non un guasto: non viene sostituito con un percorso a piedi.
+
+### Una richiesta al secondo ai server di routing
+
+Valhalla (`valhalla1.openstreetmap.de`) e OSRM (`routing.openstreetmap.de`) sono istanze pubbliche di FOSSGIS. Le [condizioni d'uso](https://fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen), lette l'1/12/2026, ammettono per i server di routing al massimo una richiesta al secondo. Prima il server non le contava: per un percorso partivano insieme le due richieste `/route` (sedia a rotelle e confronto a piedi) e, appena arrivata la prima risposta, fino a tre `/trace_attributes` nello stesso istante. Con più persone le raffiche si sommavano.
+
+Ora ogni richiesta ai due server passa da `server/fossgis.ts`: una coda sola, in ordine di arrivo, in cui tra una partenza e la successiva passano almeno 1,1 s (`GAP_MS`; il decimo in più assorbe gli scarti di rete). Vale per tutte le persone che usano il server insieme e per i due server contati insieme, che è la lettura più prudente delle condizioni.
+
+| Azione | Richieste ai server FOSSGIS |
+|---|---|
+| *Calcola percorso* nell'interfaccia | `/route` per la sedia a rotelle, `/route` a piedi per il confronto, da 1 a 3 `/trace_attributes`: da 3 a 5 |
+| Lo stesso, se nessun percorso evita una segnalazione bloccante | un secondo giro senza esclusioni: fino a 4 in più |
+| Cambio lingua con un percorso attivo, ricalcolo dopo una segnalazione | come *Calcola percorso* |
+| Invio di una segnalazione | 1 `/locate` |
+| Valhalla non risponde | in più 1 richiesta a OSRM e 1 `/trace_attributes` |
+| Con `ORS_API_KEY` | 1 `/trace_attributes` e il `/route` a piedi; se OpenRouteService non dà un percorso accettabile, anche quelle di Valhalla |
+| `npm run record:routes` | per ogni tragitto e lingua 1 `/route` e da 1 a 3 `/trace_attributes` |
+
+- **Il tempo massimo di risposta parte alla partenza.** I 15 s di `/route` e `/trace_attributes` (8 s per `/locate`) si contano da quando la richiesta esce, non da quando entra in coda: l'attesa del proprio turno non diventa "il servizio non risponde".
+- **Coda troppo lunga.** Un percorso nuovo o l'aggancio di una segnalazione entrano in coda solo se possono partire entro 10 s (`MAX_WAIT_MS`); altrimenti la risposta arriva subito ed è "il servizio è molto usato, riprova tra poco" (503), e la segnalazione viene salvata senza aggancio come quando Valhalla non risponde. Le verifiche dei tratti di un percorso già calcolato entrano sempre: non si rinuncia a una verifica perché c'è coda. Un 429 di Valhalla è trattato come prima (ripiego pedonale dichiarato).
+- **Verifiche che non partono.** Le verifiche dei candidati entrano in coda insieme. Quando un candidato risulta accettato, `chooseSafest` toglie dalla coda quelle non ancora partite dei candidati che non possono più essere scelti: quelli che, anche senza un metro in carreggiata, non avrebbero un punteggio migliore (cioè più lunghi di almeno 2 m per ogni metro di carreggiata e di tratto non verificato del candidato accettato). La regola di scarto non cambia, il percorso restituito è sempre verificato ed è lo stesso che si sceglierebbe verificandoli tutti (un test lo confronta su 120 casi); cambia solo `safety.alternatives`, che conta i candidati verificati. Sui 15 tragitti misurati l'1/12/2026, a tavolino sui candidati salvati: 26 verifiche invece di 39.
+- **Cosa vede chi aspetta.** Sotto il pulsante, durante il calcolo: "Servono alcuni secondi: usiamo un servizio pubblico gratuito che accetta una richiesta al secondo."
+
+**Quanto costa.** Misure dal vivo dell'1/12/2026 (13:15–13:30 UTC), due per tragitto, da un computer di sviluppo. È il tempo che passa nell'interfaccia tra il clic e il risultato, cioè finché sono arrivati sia il percorso per la sedia a rotelle sia quello a piedi. *Prima*: ricavato dai tempi delle singole richieste, fatte una per volta per non superare il limite mentre lo si misurava (`/route` più la verifica più lenta, perché partivano insieme). *Dopo*: `POST /api/route` vero, con la coda.
+
+| Tragitto | Richieste (prima → dopo) | Prima | Dopo |
+|---|---|---|---|
+| Pisa, Via Sant'Antonio → Cottolengo, 0,5 km | 4 → 4 | 0,09–0,20 s | 3,35–3,40 s |
+| Pisa Centrale → Piazza dei Miracoli, 1,8 km | 5 → 3 | 0,24–0,39 s | 2,24–2,27 s |
+| Milano, Brera → Garibaldi, 1,7 km | 5 → 3 | 0,37–0,48 s | 2,25–2,27 s |
+| Roma, 6 km (tutti i candidati scartati, 422) | 5 → 5 | 0,72 s | 4,73–4,78 s |
+
+Per una persona sola il tempo è circa 1,1 s per ogni richiesta dopo la prima. Con più persone insieme ci si mette in fila: sul primo tragitto (4 richieste a testa), due persone nello stesso istante hanno aspettato 5,6 e 7,8 s, tre persone 7,8, 10,0 e 12,2 s. In tutto il server porta a termine da 11 a 18 calcoli al minuto.
+
+Cosa resta fuori: la coda vale per un solo processo (con più copie del server ognuna avrebbe la sua); OpenRouteService e Nominatim non sono server di routing FOSSGIS e hanno i loro limiti (Nominatim ha già il suo secondo di intervallo in `server/api.ts`). Se questi tempi non bastano le strade sono: un'istanza propria di Valhalla (open source, servono i dati dell'Italia), mostrare il percorso per la sedia a rotelle senza aspettare quello a piedi (1,1 s in meno a ogni calcolo), una memoria delle risposte per i tragitti ripetuti, meno alternative.
 
 ### La verifica segue il percorso
 
@@ -295,5 +331,5 @@ L'accessibilità dei luoghi (`wheelchair=*` su negozi ed edifici) è un livello 
 
 ## Test e verifica
 
-- `npm test`: 262 test Vitest senza rete (servizi esterni simulati). Coprono classificazione OSM, griglia e sentieri, confine regionale, analisi del percorso, routing sicuro e i 7 scenari di ricalcolo, regole, AI e fallback, voce, API.
+- `npm test`: 280 test Vitest senza rete (servizi esterni simulati). Coprono classificazione OSM, griglia e sentieri, confine regionale, analisi del percorso, routing sicuro e i 7 scenari di ricalcolo, coda delle richieste ai server di routing, regole, AI e fallback, voce, API.
 - Prove dal vivo (non automatizzate nel repository): `npm run check:ai` per Gemma; script Playwright con microfono simulato per dettatura e guida vocale; i cinque percorsi demo del README.

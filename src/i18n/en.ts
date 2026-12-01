@@ -106,6 +106,7 @@ export const en: Strings = {
     from: 'Start',
     to: 'Destination',
     calculating: 'Looking for the best route…',
+    calculatingHint: 'This takes a few seconds: we use a free public service that accepts one request per second.',
     calculate: 'Calculate route',
     swap: 'Swap start and destination',
     hint: 'Choose a start and a destination: we show you a wheelchair route and the obstacles to know about along the way.',

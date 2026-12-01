@@ -1,5 +1,6 @@
 import type { LatLngTuple, RouteResult } from '../shared/types.ts';
 import { HttpError, USER_AGENT, type Env } from './errors.ts';
+import { fossgisFetch, MAX_WAIT_MS, QueueBusy } from './fossgis.ts';
 import { distanceToRoute } from '../shared/geo.ts';
 import { routeDistances, type RouteManeuver } from '../shared/navigation.ts';
 import { RULES } from '../shared/rules.ts';
@@ -84,16 +85,15 @@ async function wheelchairRoute(from: Point, to: Point, env: Env, avoid: Point[])
 
 /**
  * Aggancia un punto alla rete percorribile in sedia a rotelle (Valhalla /locate): punto sulla via più vicina e distanza.
- * null se il servizio non risponde: in quel caso si usa il punto scelto da chi segnala.
+ * null se il servizio non risponde o la coda delle richieste è troppo lunga: in quel caso si usa il punto scelto da chi segnala.
  */
 export async function snapToNetwork(p: Point): Promise<{ lat: number; lng: number; distanceM: number } | null> {
   try {
-    const res = await fetch('https://valhalla1.openstreetmap.de/locate', {
+    const res = await fossgisFetch('https://valhalla1.openstreetmap.de/locate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': USER_AGENT },
       body: JSON.stringify({ locations: [{ lat: p.lat, lon: p.lng }], costing: 'pedestrian', costing_options: { pedestrian: { type: 'wheelchair' } }, verbose: true }),
-      signal: AbortSignal.timeout(8_000),
-    });
+    }, { timeoutMs: 8_000, maxWaitMs: MAX_WAIT_MS });
     if (!res.ok) return null;
     const json = await res.json() as { edges?: { correlated_lat: number; correlated_lon: number; distance: number }[] }[];
     const e = json[0]?.edges?.reduce((a, b) => (b.distance < a.distance ? b : a));
@@ -186,7 +186,7 @@ export function osrmManeuvers(route: OsrmRoute, coords: LatLngTuple[]): RouteMan
 
 async function valhalla(from: Point, to: Point, type: 'wheelchair' | 'foot', alternates = 0, avoid: Point[] = []): Promise<RouteResult[]> {
   const msg = m();
-  const res = await fetch('https://valhalla1.openstreetmap.de/route', {
+  const res = await fossgisFetch('https://valhalla1.openstreetmap.de/route', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'User-Agent': USER_AGENT },
     body: JSON.stringify({
@@ -209,8 +209,9 @@ async function valhalla(from: Point, to: Point, type: 'wheelchair' | 'foot', alt
       format: 'osrm',
       shape_format: 'geojson',
     }),
-    signal: AbortSignal.timeout(15_000),
-  }).catch(() => { throw new HttpError(503, msg.wheelchairDown); });
+  }, { timeoutMs: 15_000, maxWaitMs: MAX_WAIT_MS })
+    // Coda troppo lunga: è il nostro limite di una richiesta al secondo, non un servizio che non risponde.
+    .catch((e) => { throw new HttpError(503, e instanceof QueueBusy ? msg.wheelchairBusy : msg.wheelchairDown); });
   if (res.status === 429) throw new HttpError(503, msg.wheelchairBusy);
   const json = await res.json().catch(() => null) as OsrmResponse | null;
   // 400: la richiesta è nostra, quindi è un caso senza percorso (es. punto dentro un'area esclusa), non un guasto.
@@ -226,8 +227,8 @@ async function valhalla(from: Point, to: Point, type: 'wheelchair' | 'foot', alt
 async function osrmFoot(from: Point, to: Point): Promise<RouteResult> {
   const msg = m();
   const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(15_000) })
-    .catch(() => { throw new HttpError(503, msg.routeOffline); });
+  const res = await fossgisFetch(url, { headers: { 'User-Agent': USER_AGENT } }, { timeoutMs: 15_000, maxWaitMs: MAX_WAIT_MS })
+    .catch((e) => { throw new HttpError(503, e instanceof QueueBusy ? msg.routeBusy : msg.routeOffline); });
   if (res.status === 429) throw new HttpError(503, msg.routeBusy);
   const json = await res.json().catch(() => null) as OsrmResponse | null;
   if (!json) throw new HttpError(502, msg.routeProblem);

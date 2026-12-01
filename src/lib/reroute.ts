@@ -4,7 +4,7 @@ import type { LatLngTuple, Report } from '../../shared/types.ts';
 
 /** Stato del ricalcolo dopo una nuova segnalazione, mostrato nel pannello del percorso e nella conferma. */
 export type Recalc =
-  | { kind: 'running' }
+  | { kind: 'running'; report: Report }
   | { kind: 'updated' }
   | { kind: 'no-alternative' }
   | { kind: 'error'; message: string }

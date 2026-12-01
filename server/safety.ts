@@ -1,5 +1,5 @@
 import type { LatLngTuple, RouteResult, RouteSafety, SafetySegment } from '../shared/types.ts';
-import { distToLine, projector } from '../shared/geo.ts';
+import { distToLine, distToSegment, projector, type XY } from '../shared/geo.ts';
 import { HttpError, USER_AGENT } from './errors.ts';
 import { m, MESSAGES } from './messages.ts';
 
@@ -8,6 +8,8 @@ import { m, MESSAGES } from './messages.ts';
  * Valhalla /trace_attributes associa la geometria alla rete OSM e restituisce, per ogni tratto, tipo d'uso,
  * classe stradale e presenza di marciapiede. I divieti di accesso (foot=no, access=no, autostrade) sono già
  * esclusi dal router: qui si riconoscono i tratti in carreggiata e quelli pericolosi per scegliere tra le alternative.
+ * Un tratto riconosciuto vale solo se sta sul percorso: dove Valhalla ha riconosciuto un'altra via, quel pezzo di
+ * percorso è "non verificato" e non riceve un tipo di strada che non è il suo.
  */
 
 type Edge = {
@@ -28,8 +30,11 @@ const ACCESS_M = 20;
 const NOISE_M = 3;
 // Si accettano fino a 2 m di percorso in più per ogni metro di carreggiata senza marciapiede evitato.
 const DETOUR_PER_CARRIAGEWAY_M = 2;
-// Scarto massimo tra la geometria riconosciuta da trace_attributes e quella del percorso perché gli id delle way valgano.
+// Scarto massimo tra la geometria riconosciuta da trace_attributes e quella del percorso: oltre, il tratto riconosciuto
+// è un'altra via (di solito quella parallela) e gli id delle way non valgono.
 const TRACE_MATCH_M = 1;
+// Passo con cui si controlla, lungo il percorso, che i tratti riconosciuti lo coprano.
+const SAMPLE_M = 2;
 
 /** Testo italiano (lingua di riferimento); a chi usa l'app arriva quello della lingua della richiesta. */
 export const NOT_VERIFIABLE = MESSAGES.it.notVerifiable;
@@ -49,10 +54,87 @@ export function decodePolyline6(str: string): LatLngTuple[] {
   return out;
 }
 
-export function classifyEdges(edges: Edge[], shape: LatLngTuple[]): RouteSafety {
+type Gap = { lengthM: number; coords: LatLngTuple[] };
+
+/**
+ * Confronta i tratti riconosciuti con il percorso. `off`: indici dei tratti che non lo seguono, cioè descrivono un'altra
+ * via; `gaps`: parti del percorso che nessun tratto valido copre, con la geometria del percorso (non quella riconosciuta).
+ */
+export function compareTrace(edges: Edge[], shape: LatLngTuple[], route: LatLngTuple[]): { off: Set<number>; gaps: Gap[] } {
+  const xy = projector(route[0][0]);
+  const [S, R] = [shape.map(xy), route.map(xy)];
+  const off = new Set<number>();
+  const dist = (a: XY, b: XY) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  // Caso normale: la geometria riconosciuta è quella del percorso, punto per punto.
+  if (S.length === R.length && S.every((p, i) => dist(p, R[i]) <= TRACE_MATCH_M)) return { off, gaps: [] };
+
+  // 1. Un tratto riconosciuto con un punto lontano dal percorso non è quello percorso.
+  const owner: (number | undefined)[] = Array.from({ length: Math.max(0, S.length - 1) });
+  edges.forEach((e, i) => {
+    const [begin, end] = [Math.max(0, e.begin_shape_index ?? 0), Math.min(e.end_shape_index ?? 0, S.length - 1)];
+    for (let k = begin; k < end; k++) owner[k] = i;
+    for (let k = begin; k <= end; k++) if (distToLine(S[k], R) > TRACE_MATCH_M) { off.add(i); break; }
+  });
+
+  // Punti di controllo lungo il percorso: i vertici e, nei segmenti lunghi, un punto ogni SAMPLE_M.
+  // `vertex` è l'ultimo vertice del percorso non oltre il punto; `at` i metri dall'inizio.
+  const samples: { p: XY; ll: LatLngTuple; at: number; vertex: number; isVertex: boolean }[] = [];
+  let at = 0;
+  R.forEach((p, i) => {
+    if (i > 0) {
+      const [a, len] = [R[i - 1], dist(p, R[i - 1])];
+      const n = Math.ceil(len / SAMPLE_M);
+      for (let k = 1; k < n; k++) {
+        const t = k / n;
+        samples.push({
+          p: [a[0] + (p[0] - a[0]) * t, a[1] + (p[1] - a[1]) * t], at: at + len * t, vertex: i - 1, isVertex: false,
+          ll: [route[i - 1][0] + (route[i][0] - route[i - 1][0]) * t, route[i - 1][1] + (route[i][1] - route[i - 1][1]) * t],
+        });
+      }
+      at += len;
+    }
+    samples.push({ p, ll: route[i], at, vertex: i, isVertex: true });
+  });
+
+  // 2. Dove il percorso si stacca dalla geometria riconosciuta a metà di un suo segmento, quel tratto non è stato percorso
+  // (se si stacca a un'estremità, per esempio perché il riconoscimento finisce prima, il tratto resta valido).
+  for (const s of samples) {
+    let best = Infinity, seg = -1;
+    for (let j = 0; j + 1 < S.length; j++) {
+      const d = distToSegment(s.p, S[j], S[j + 1]);
+      if (d < best) [best, seg] = [d, j];
+    }
+    // Il punto più vicino è interno al segmento se entrambe le estremità sono più lontane.
+    const inside = seg >= 0 && Math.min(dist(s.p, S[seg]), dist(s.p, S[seg + 1])) > best + 1e-6;
+    const edge = owner[seg];
+    if (best > TRACE_MATCH_M && inside && edge !== undefined) off.add(edge);
+  }
+
+  // 3. Parti del percorso non coperte dai tratti rimasti validi, estese ai punti coperti più vicini.
+  const valid = owner.map((o) => o !== undefined && !off.has(o));
+  const covered = samples.map((s) => valid.some((ok, j) => ok && distToSegment(s.p, S[j], S[j + 1]) <= TRACE_MATCH_M));
+  const gaps: Gap[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    if (covered[i]) continue;
+    let j = i;
+    while (j + 1 < samples.length && !covered[j + 1]) j++;
+    const [from, to] = [samples[Math.max(0, i - 1)], samples[Math.min(samples.length - 1, j + 1)]];
+    gaps.push({ lengthM: to.at - from.at, coords: [from.ll, ...route.slice(from.vertex + 1, to.isVertex ? to.vertex : to.vertex + 1), to.ll] });
+    i = j;
+  }
+  return { off, gaps };
+}
+
+/**
+ * Classifica i tratti riconosciuti. Con `route` (la geometria del percorso) i tratti che non la seguono sono ignorati
+ * e i pezzi di percorso rimasti scoperti diventano segmenti `unverified`.
+ */
+export function classifyEdges(edges: Edge[], shape: LatLngTuple[], route?: LatLngTuple[]): RouteSafety {
+  const { off, gaps } = route?.length && shape.length ? compareTrace(edges, shape, route) : { off: new Set<number>(), gaps: [] };
   let pedestrianM = 0, sidewalkM = 0, carriagewayM = 0;
   const segments: (SafetySegment & { endIndex?: number })[] = [];
   edges.forEach((e, i) => {
+    if (off.has(i)) return;
     const m = (e.length ?? 0) * 1000;
     const use = e.use ?? 'other';
     let kind: SafetySegment['kind'] | null = null;
@@ -76,19 +158,26 @@ export function classifyEdges(edges: Edge[], shape: LatLngTuple[]): RouteSafety 
     }
   });
   const hasHazard = segments.some((s) => s.kind !== 'carriageway');
+  const unverifiedM = Math.round(gaps.reduce((sum, g) => sum + g.lengthM, 0));
   return {
     checked: true,
     pedestrianM: Math.round(pedestrianM), sidewalkM: Math.round(sidewalkM), carriagewayM: Math.round(carriagewayM),
-    segments: segments.map(({ endIndex: _, ...s }) => ({ ...s, lengthM: Math.round(s.lengthM) })),
-    verifiable: carriagewayM === 0 && !hasHazard,
+    ...(gaps.length ? { unverifiedM: Math.max(1, unverifiedM) } : {}),
+    segments: [
+      ...segments.map(({ endIndex: _, ...s }) => ({ ...s, lengthM: Math.round(s.lengthM) })),
+      // In coda: senza nome, perché quello riconosciuto sarebbe della via sbagliata.
+      ...gaps.map((g): SafetySegment => ({ kind: 'unverified', lengthM: Math.max(1, Math.round(g.lengthM)), coords: g.coords })),
+    ],
+    verifiable: carriagewayM === 0 && !hasHazard && !gaps.length,
     alternatives: 1,
   };
 }
 
 /**
- * Id delle way percorse, senza doppioni. undefined se la geometria riconosciuta si scosta dal percorso: quando
- * Valhalla non riesce a seguire il percorso tratto per tratto lo aggancia alla rete "a occhio" e può finire sulla via
- * parallela (misurato il 21/11/2026: fino a 9 m di scarto in 3 percorsi su 16). In quel caso gli id non dicono dove si passa.
+ * Id delle way percorse, senza doppioni. undefined se la geometria riconosciuta si scosta dal percorso anche in un solo
+ * punto: quando Valhalla non riesce a seguire il percorso tratto per tratto lo aggancia alla rete e può finire sulla via
+ * parallela (misurato il 21/11/2026, prima di `interpolation_distance: 0`: fino a 9 m di scarto in 3 percorsi su 16).
+ * In quel caso gli id non dicono dove si passa.
  */
 export function tracedWayIds(edges: Edge[], shape: LatLngTuple[], coords: LatLngTuple[]): number[] | undefined {
   const ids = edges.map((e) => e.way_id);
@@ -110,6 +199,10 @@ export async function assessRoute(coords: LatLngTuple[], wheelchair: boolean): P
       body: JSON.stringify({
         shape: coords.map(([lat, lon]) => ({ lat, lon })),
         shape_match: 'walk_or_snap',
+        // Quando non riesce a seguire il percorso tratto per tratto (succede dove la rete ha nodi a meno di ~2 m,
+        // come marciapiedi e attraversamenti disegnati in dettaglio) Valhalla ripiega sull'aggancio alla rete, che
+        // di norma salta i punti a meno di 10 m dal precedente e così finisce sulla via parallela: deve usarli tutti.
+        trace_options: { interpolation_distance: 0 },
         costing: 'pedestrian',
         costing_options: { pedestrian: { type: wheelchair ? 'wheelchair' : 'foot' } },
         filters: {
@@ -123,8 +216,11 @@ export async function assessRoute(coords: LatLngTuple[], wheelchair: boolean): P
     const json = await res.json() as { edges?: Edge[]; shape?: string };
     if (!json.edges?.length || typeof json.shape !== 'string') return null;
     const shape = decodePolyline6(json.shape);
+    const safety = classifyEdges(json.edges, shape, coords);
+    // Nessun tratto riconosciuto sta sul percorso: è come non aver verificato.
+    if (safety.segments.length && safety.segments.every((s) => s.kind === 'unverified') && !(safety.pedestrianM + safety.sidewalkM)) return null;
     const wayIds = tracedWayIds(json.edges, shape, coords);
-    return { ...classifyEdges(json.edges, shape), ...(wayIds ? { wayIds } : {}) };
+    return { ...safety, ...(wayIds ? { wayIds } : {}) };
   } catch {
     return null;
   }
@@ -133,6 +229,7 @@ export async function assessRoute(coords: LatLngTuple[], wheelchair: boolean): P
 /**
  * Sceglie tra percorsi alternativi quello più verificabile.
  * Scarta i percorsi su strade principali senza marciapiede e, per la sedia a rotelle, quelli con scale.
+ * Un tratto non verificato non fa scartare il percorso (non si sa che via sia) ma nella scelta pesa come la carreggiata.
  * Se la verifica non è disponibile restituisce il primo percorso marcato come non verificato.
  */
 export async function chooseSafest(candidates: RouteResult[], wheelchair: boolean): Promise<RouteResult> {
@@ -150,16 +247,18 @@ export async function chooseSafest(candidates: RouteResult[], wheelchair: boolea
     throw new HttpError(422, `${m().notVerifiable} ${m().allRejected(wheelchair)}`);
   }
   const minDist = Math.min(...ok.map((a) => a.route.distanceM));
-  const score = (a: (typeof ok)[number]) => a.safety.carriagewayM + (a.route.distanceM - minDist) / DETOUR_PER_CARRIAGEWAY_M;
+  const score = (a: (typeof ok)[number]) => a.safety.carriagewayM + (a.safety.unverifiedM ?? 0) + (a.route.distanceM - minDist) / DETOUR_PER_CARRIAGEWAY_M;
   const best = ok.reduce((x, y) => (score(y) < score(x) ? y : x));
   const first = checked[0];
   // Spiegazione in parole semplici, solo quando la scelta cambia qualcosa per chi si sposta.
   let choice: string | undefined;
   if (best !== first) {
     const extra = best.route.distanceM - first.route.distanceM;
+    const avoided = first.safety.carriagewayM - best.safety.carriagewayM;
     choice = rejected(first.safety)
       ? m().choiceRejected(extra, first.safety.segments.some((s) => s.kind === 'main_road'))
-      : m().choiceAvoids(extra, first.safety.carriagewayM - best.safety.carriagewayM);
+      // Se la differenza la fanno i tratti non verificati, non si dichiara una carreggiata evitata che non risulta.
+      : avoided > 0 ? m().choiceAvoids(extra, avoided) : m().choiceUnverified(extra);
   }
   return { ...best.route, safety: { ...best.safety, alternatives: checked.length, ...(choice ? { choice } : {}) } };
 }

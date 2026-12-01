@@ -93,7 +93,7 @@ src/
   styles.css       design system dell'app (variabili CSS, vetro, tema chiaro/scuro)
   markers.css      marker della mappa, condivisi tra app e landing
   landing/         landing page (/landing/, landing/index.html): hero con mappa, demo dei percorsi, testi in copy.it.ts e copy.en.ts
-tests/             Vitest (232 test), senza rete: i servizi esterni sono simulati
+tests/             Vitest (254 test), senza rete: i servizi esterni sono simulati
 scripts/           build-osm (dati di tutta l'Italia), download-osm (dati già pronti), build-region (confine), osm-extract (estratto Geofabrik e osmium), fetch-osm (snapshot demo), check-gemma (prova dal vivo dell'AI)
 Dockerfile         immagine dell'app completa per la demo pubblica (dati OSM scaricati dalla release osm-data)
 ```
@@ -111,18 +111,31 @@ sequenceDiagram
   S->>V: /route pedestrian/wheelchair, alternates=2, language it-IT, exclude_polygons
   V-->>S: fino a 3 percorsi con istruzioni
   loop per ogni percorso
-    S->>V: /trace_attributes (tipo di via, marciapiede, id della way)
-    V-->>S: tratti classificati
+    S->>V: /trace_attributes (tipo di via, marciapiede, id della way), interpolation_distance 0
+    V-->>S: tratti riconosciuti con la loro geometria
+    S->>S: valgono solo i tratti che stanno sul percorso (scarto ≤ 1 m); il resto del percorso è "non verificato"
   end
-  S->>S: scarta strade principali senza marciapiede e scale; preferisce meno carreggiata (max 2 m di deviazione per metro evitato)
+  S->>S: scarta strade principali senza marciapiede e scale; preferisce meno carreggiata e meno tratti non verificati (max 2 m di deviazione per metro evitato)
   S->>S: verifica sulla geometria che le segnalazioni escluse siano a più di 3 m
-  S-->>B: RouteResult {coords, distanza, durata, safety (con wayIds), maneuvers, avoidedBlocking, avoidFailed, notice}
+  S-->>B: RouteResult {coords, distanza, durata, safety (con wayIds e tratti non verificati), maneuvers, avoidedBlocking, avoidFailed, notice}
   B->>S: GET /api/osm/14/x/y.json per le sole celle attraversate dal percorso
   B->>B: analysis.ts confronta il percorso con i dati OSM e le segnalazioni → punti di attenzione numerati + ostacoli accanto
   B->>S: POST /api/route {profile: foot} (in parallelo, solo per il confronto)
 ```
 
 Catena dei servizi: OpenRouteService (se c'è la chiave) → Valhalla → OSRM pedonale, dichiarato come *non calcolato per sedia a rotelle*. Un "nessun percorso per sedia a rotelle" è un risultato, non un guasto: non viene sostituito con un percorso a piedi.
+
+### La verifica segue il percorso
+
+`server/safety.ts` chiede a Valhalla `/trace_attributes` con `shape_match: walk_or_snap`: prima il percorso viene seguito tratto per tratto sulla rete (*edge walk*); se non riesce, viene agganciato alla rete come una traccia GPS (*map matching*). I tipi di strada restituiti valgono solo se i tratti riconosciuti sono quelli del percorso, e non è scontato.
+
+- **Perché l'edge walk fallisce.** Misurato a Firenze per bisezione: i prefissi del percorso si seguono fino a un attraversamento di Via dei Bentaccordi fatto di due tratti di 1,1 m e 0,7 m (tre nodi in meno di 2 m), quelli che lo superano no. Dal sorgente di Valhalla (`src/thor/route_matcher.cc`, letto, non provato sull'istanza): i nodi si riconoscono confrontando le coordinate con una tolleranza di 0,00002° (circa 2 m) e per ogni punto del percorso si ricorda quali tratti sono già stati provati; con nodi più vicini della tolleranza un nodo vicino può essere preso per quello giusto e lasciare "già provati" i tratti di quello giusto. Non dipende dal formato della geometria né dai tratti parziali all'inizio e alla fine (i prefissi riescono), né dalla precisione (6 decimali, 0,1 m).
+- **Perché l'aggancio finiva sulla via parallela.** Di norma il map matching non usa i punti a meno di 10 m dal precedente (`interpolation_distance`). Un marciapiede ha molti punti ravvicinati: ignorandoli, la carreggiata accanto diventa la via più semplice. Con `trace_options: { interpolation_distance: 0 }` ogni punto del percorso viene usato e la geometria riconosciuta coincide con quella del percorso.
+- **Rete di sicurezza.** `compareTrace` confronta comunque le due geometrie: un tratto riconosciuto che si scosta dal percorso di più di `TRACE_MATCH_M` = 1 m è un'altra via e viene ignorato; i pezzi di percorso che nessun tratto valido copre diventano segmenti `unverified` (lunghezza in `safety.unverifiedM`, geometria presa dal percorso, senza nome). Un tratto non verificato non riceve un tipo di strada: non è segnalato come carreggiata, non conta come marciapiede, non fa scartare il percorso, ma il percorso non è "verificabile" e nella scelta tra alternative pesa come la carreggiata. I pericoli sui tratti seguiti (strade principali, scale) restano e fanno scartare il percorso come prima. Se nessun tratto sta sul percorso la verifica vale come non disponibile (`checked: false`).
+
+Misure dal vivo del 1/12/2026 sull'istanza pubblica FOSSGIS. Dei 16 percorsi misurati il 21/11/2026, 3 avevano una geometria riconosciuta diversa dal percorso (fino a 8,7 m): Firenze Santa Croce → Santa Maria Novella (4 falsi tratti "in strada", 183 m in tutto, tra cui Via della Spada 62 m e Via del Sole 111 m, mentre il percorso segue i marciapiedi), Bologna stazione → Piazza Maggiore (53 m dati per pedonali erano di un'altra via) e Firenze SMN → Ponte Vecchio (1,3 m). Con `interpolation_distance: 0` lo scarto è 0 m in tutti e tre e il percorso di Firenze risulta tutto su marciapiedi, attraversamenti e zone pedonali. Senza quell'opzione, la sola rete di sicurezza sulle stesse risposte dà 201 m non verificati a Firenze e 61 m a Bologna, e nessun tipo di strada sbagliato.
+
+I cinque "tutti i percorsi scartati" (422) trovati nella stessa misura non dipendono da questo: in tutti i candidati la geometria riconosciuta coincide con il percorso (scarto ≤ 0,1 m) e il percorso corre davvero sulla linea della carreggiata di strade `secondary` o `tertiary` che Valhalla dà senza marciapiede (Milano Brera → Garibaldi e San Babila → Porta Venezia, Roma Termini → Colosseo, Napoli Dante → Plebiscito e Centrale → Bellini). La regola non è stata allentata. In molti di quei tratti però OpenStreetMap dice `sidewalk:both=separate`: il marciapiede è disegnato come via a parte e il router non lo usa. Capire perché (collegamenti mancanti, costi del profilo) è un lavoro sul calcolo del percorso, ancora da fare.
 
 ### Sul percorso o accanto
 
@@ -134,7 +147,7 @@ Catena dei servizi: OpenRouteService (se c'è la chiave) → Valhalla → OSRM p
 | via (scale, fondo, larghezza…) con `safety.wayIds` | il suo id è tra le way percorse | resta entro `LINE_M` = 4 m dal percorso per almeno 15 m, o metà della sua lunghezza |
 | via senza `safety.wayIds` | coincide col percorso (entro `ON_M`) per almeno 15 m, o metà della sua lunghezza | come sopra |
 
-- `safety.wayIds` sono gli id delle way percorse secondo `/trace_attributes`. Il server li restituisce solo se la geometria riconosciuta coincide con quella del percorso (scarto ≤ 1 m, `TRACE_MATCH_M` in `server/safety.ts`): quando Valhalla non riesce a seguire il percorso tratto per tratto lo aggancia alla rete in modo approssimato e può finire sulla via parallela. Senza id (anche per il percorso a piedi di confronto, per i percorsi registrati della landing e per il ripiego OSRM) decide la geometria.
+- `safety.wayIds` sono gli id delle way percorse secondo `/trace_attributes`. Il server li restituisce solo se la geometria riconosciuta coincide con quella del percorso per intero (scarto ≤ 1 m, `TRACE_MATCH_M` in `server/safety.ts`; vedi "La verifica segue il percorso"): basta un tratto non verificato perché gli id manchino. Senza id (anche per il percorso a piedi di confronto, per i percorsi registrati della landing e per il ripiego OSRM) decide la geometria.
 - Gli ostacoli noti sul percorso sono i punti di attenzione numerati. Quelli accanto (`RouteAnalysis.nearby`) non sono numerati e non entrano nel conteggio, ma non spariscono: stanno in un elenco a parte, "Accanto al percorso, da controllare sul posto", restano disegnati sulla mappa e tolgono l'esito tranquillo ("Nessun ostacolo noto").
 - Nel confronto con il percorso a piedi (`src/lib/compare.ts`) un ostacolo conta come "evitato" solo se il percorso per sedia a rotelle non lo ha né sopra né accanto: i due percorsi sono analizzati con informazioni diverse (solo il primo ha gli id delle way).
 - Le altre informazioni (possibili difficoltà, scivoli, attraversamenti) vicine ma non sul percorso riguardano un'altra via e non si elencano. Anche la quota di percorso con dati sul fondo conta solo le vie percorse.
@@ -244,5 +257,5 @@ L'accessibilità dei luoghi (`wheelchair=*` su negozi ed edifici) è un livello 
 
 ## Test e verifica
 
-- `npm test`: 232 test Vitest senza rete (servizi esterni simulati). Coprono classificazione OSM, griglia e sentieri, confine regionale, analisi del percorso, routing sicuro e i 7 scenari di ricalcolo, regole, AI e fallback, voce, API.
+- `npm test`: 254 test Vitest senza rete (servizi esterni simulati). Coprono classificazione OSM, griglia e sentieri, confine regionale, analisi del percorso, routing sicuro e i 7 scenari di ricalcolo, regole, AI e fallback, voce, API.
 - Prove dal vivo (non automatizzate nel repository): `npm run check:ai` per Gemma; script Playwright con microfono simulato per dettatura e guida vocale; i cinque percorsi demo del README.

@@ -194,7 +194,7 @@ export function MapView(p: Props) {
           {/* Tratti non verificati: alone ambra tratteggiato attorno al percorso, elencati anche nel pannello */}
           {p.route.safety?.segments.map((s, i) => (
             <Polyline key={`seg-${i}`} positions={s.coords} interactive={false}
-              pathOptions={{ color: s.kind === 'carriageway' ? '#E8A317' : '#B54800', weight: 18, opacity: 0.9, dashArray: '8 6', lineCap: 'butt' }} />
+              pathOptions={{ color: s.kind === 'carriageway' || s.kind === 'unverified' ? '#E8A317' : '#B54800', weight: 18, opacity: 0.9, dashArray: '8 6', lineCap: 'butt' }} />
           ))}
           <Polyline positions={p.route.coords} interactive={false} pathOptions={{ color: c.casing, weight: 11, opacity: 0.95 }} />
           <Polyline

@@ -129,9 +129,13 @@ export interface RouteResult {
 }
 
 export interface SafetySegment {
-  /** carriageway = carreggiata senza marciapiede mappato; main_road = strada principale senza marciapiede; steps = scale */
-  kind: 'carriageway' | 'main_road' | 'steps';
+  /**
+   * carriageway = carreggiata senza marciapiede mappato; main_road = strada principale senza marciapiede; steps = scale;
+   * unverified = la verifica non è riuscita a seguire il percorso in questo tratto: il tipo di via non è noto
+   */
+  kind: 'carriageway' | 'main_road' | 'steps' | 'unverified';
   lengthM: number;
+  /** Nome della via; i tratti `unverified` non ne hanno */
   name?: string;
   coords: LatLngTuple[];
 }
@@ -142,8 +146,10 @@ export interface RouteSafety {
   pedestrianM: number;
   sidewalkM: number;
   carriagewayM: number;
+  /** Metri di percorso che la verifica non è riuscita a seguire (segmenti `unverified`). Assente se sono zero. */
+  unverifiedM?: number;
   segments: SafetySegment[];
-  /** true solo se tutti i tratti sono pedonali o su strade con marciapiede mappato */
+  /** true solo se tutti i tratti sono verificati e sono pedonali o su strade con marciapiede mappato */
   verifiable: boolean;
   alternatives: number;
   /** Perché è stato scelto questo percorso tra le alternative */

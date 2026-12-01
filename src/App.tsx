@@ -194,7 +194,10 @@ export default function App() {
   useEffect(() => {
     if (routeLang.current === lang) return;
     routeLang.current = lang;
-    if ((route || routeLoading) && from && to) void calculate({ keep: route !== null });
+    if ((route || routeLoading) && from && to) {
+      if (recalc?.kind === 'running') void recalculateForReport(recalc.report);
+      else void calculate({ keep: route !== null });
+    }
   }, [lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function select(sel: Selection) {
@@ -212,12 +215,16 @@ export default function App() {
   }
 
   /** Dopo una segnalazione: si ricalcola solo se l'ostacolo va evitato ed è davvero sul percorso attivo. */
-  async function onReportCreated(r: Report) {
+  function onReportCreated(r: Report) {
     upsertReport(r);
     if (!route || !from || !to) { setRecalc(null); return; }
     const decision = rerouteDecision(r, route.coords);
     if (decision !== 'reroute') { setRecalc({ kind: decision }); return; }
-    setRecalc({ kind: 'running' });
+    void recalculateForReport(r);
+  }
+
+  async function recalculateForReport(r: Report) {
+    setRecalc({ kind: 'running', report: r });
     const res = await calculate({ keep: true });
     if ('stale' in res) return;
     if (!res.ok) { setRecalc({ kind: 'error', message: res.message }); return; }

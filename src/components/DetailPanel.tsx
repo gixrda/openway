@@ -5,10 +5,9 @@ import {
 import { api } from '../api.ts';
 import { formatDate, osmLabel, useLang, useT } from '../i18n/index.ts';
 import { plainHint } from '../lib/alerts.ts';
+import { CERTAINTY_CLASS } from '../lib/labels.ts';
 import { Icon } from './Icon.tsx';
 import type { Selection } from './MapView.tsx';
-
-const CERTAINTY_CLASS = { known_obstacle: 'known', possible_issue: 'possible', positive_info: 'positive', info: 'info' } as const;
 
 /**
  * Cosa ha capito l'analisi (Gemma o regole), con la risposta di chi segnala tenuta separata.
@@ -65,7 +64,7 @@ function ReportDetail({ report, status, onUpdated }: { report: Report; status: S
         <span className="muted">{d.reportedOn(formatDate(report.createdAt))}</span>
       </p>
       {report.blocking === true && (
-        <p className="msg msg--warn"><strong>{d.notPassable}</strong>{d.notPassableRest(report.blockingSource === 'user')}</p>
+        <p className="msg msg--warn"><strong>{d.notPassable}</strong>{d.notPassableRest(report.blockingSource === 'user', report.status !== 'resolved' && report.impact === 'avoid')}</p>
       )}
       {report.status === 'unverified' && (
         <p className="msg msg--warn">{d.unverifiedNote}</p>

@@ -5,7 +5,7 @@ import { REGION_BOUNDS } from '../../shared/area.ts';
 import type { OsmIndex } from '../../shared/tiles.ts';
 import type { LatLngTuple, OsmFeature, Report, RouteResult } from '../../shared/types.ts';
 import { osmLabel, useLang, useT } from '../i18n/index.ts';
-import { CATEGORY_ICON } from '../lib/labels.ts';
+import { CATEGORY_ICON, CERTAINTY_CLASS } from '../lib/labels.ts';
 import type { RouteAlert } from '../lib/alerts.ts';
 import { iconSvg, type IconName } from '../lib/icons.ts';
 import { FEATURE_ZOOM, type Bounds } from '../lib/osmTiles.ts';
@@ -46,7 +46,6 @@ interface Props {
   onSelect: (s: Selection) => void;
 }
 
-const CERTAINTY_CLASS = { known_obstacle: 'known', possible_issue: 'possible', positive_info: 'positive', info: 'info' } as const;
 const iconCache = new Map<string, L.DivIcon>();
 
 function divIcon(key: string, html: string, size: [number, number], anchor: [number, number]): L.DivIcon {

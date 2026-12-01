@@ -85,6 +85,7 @@ export const en: Strings = {
     roadPedestrian: 'Sidewalks, pedestrian areas and crossings',
     roadSidewalk: 'Along streets with a sidewalk',
     roadCarriageway: 'On the roadway, no sidewalk',
+    roadUnverified: 'Kind of street not checked',
     compareTitle: 'Compared with the walking route',
     colRoute: 'Route',
     colDistance: 'Distance',
@@ -139,6 +140,8 @@ export const en: Strings = {
     carriageway: 'Street without a sidewalk',
     unnamed: 'Unnamed street',
     roadDetail: (name: string, distance: string) => `${name} · ${distance} to travel on the roadway`,
+    unverifiedStretch: 'Stretch not checked',
+    unverifiedDetail: (distance: string) => `For ${distance} we could not check what kind of street this is: look at the map`,
   },
   labels: {
     category: {

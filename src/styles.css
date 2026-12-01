@@ -388,6 +388,8 @@ select { appearance: auto; }
 .is-pedestrian { background: var(--positive); }
 .is-sidewalk { background: var(--primary); }
 .is-carriageway { background: repeating-linear-gradient(135deg, #e8a317 0 4px, #6b4a00 4px 6px); }
+/* Tratto di cui non si conosce il tipo di strada: tratteggio neutro, non il colore di un tipo accertato. */
+.is-unverified { background: repeating-linear-gradient(90deg, var(--ink-2) 0 3px, transparent 3px 6px); }
 .compare__table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .compare__table th, .compare__table td { padding: 8px 4px; text-align: right; border-bottom: 1px solid var(--line); }
 .compare__table thead th { font-size: var(--fs-xs); font-weight: 400; color: var(--ink-2); }

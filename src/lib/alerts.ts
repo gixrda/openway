@@ -50,8 +50,9 @@ export function routeAlerts(route: RouteResult, analysis: RouteAnalysis): RouteA
     if (!seg.coords.length) continue;
     alerts.push({
       key: `segment-${i}`, kind: 'road', icon: seg.kind === 'steps' ? 'steps' : 'road',
-      title: seg.kind === 'main_road' ? a.mainRoad : seg.kind === 'steps' ? a.steps : a.carriageway,
-      detail: a.roadDetail(seg.name ?? a.unnamed, formatDistance(seg.lengthM)),
+      title: seg.kind === 'main_road' ? a.mainRoad : seg.kind === 'steps' ? a.steps : seg.kind === 'unverified' ? a.unverifiedStretch : a.carriageway,
+      // Di un tratto non verificato non si conosce nemmeno la via: niente nome, e non si dice che è "in strada".
+      detail: seg.kind === 'unverified' ? a.unverifiedDetail(formatDistance(seg.lengthM)) : a.roadDetail(seg.name ?? a.unnamed, formatDistance(seg.lengthM)),
       alongM: distanceAlong(route.coords, seg.coords[0]), anchor: seg.coords[Math.floor(seg.coords.length / 2)], focus: seg.coords,
     });
   }

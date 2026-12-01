@@ -70,6 +70,8 @@ const it = {
     `Abbiamo scelto ${extraM > 10 ? `un percorso più lungo di ${rounded(extraM)}` : 'un percorso diverso'} perché il più breve passa ${mainRoad ? 'in una strada trafficata senza marciapiede' : 'da scale'}.`,
   choiceAvoids: (extraM: number, avoidedM: number) =>
     `Abbiamo scelto ${extraM > 10 ? `un percorso più lungo di ${rounded(extraM)}` : 'un percorso diverso'} per evitare ${rounded(avoidedM)} di strada senza marciapiede.`,
+  choiceUnverified: (extraM: number) =>
+    `Abbiamo scelto ${extraM > 10 ? `un percorso più lungo di ${rounded(extraM)}` : 'un percorso diverso'} perché in una parte del più breve non siamo riusciti a controllare il tipo di strada.`,
   // voice.ts
   voiceUnavailable: 'Servizio vocale ElevenLabs temporaneamente non disponibile. Riprova più tardi.',
   voiceNotConfigured: 'ElevenLabs non è configurato sul server.',
@@ -146,6 +148,8 @@ const en: Messages = {
     `We chose ${extraM > 10 ? `a route ${rounded(extraM)} longer` : 'a different route'} because the shortest one goes ${mainRoad ? 'along a busy road without a sidewalk' : 'over steps'}.`,
   choiceAvoids: (extraM: number, avoidedM: number) =>
     `We chose ${extraM > 10 ? `a route ${rounded(extraM)} longer` : 'a different route'} to avoid ${rounded(avoidedM)} of street without a sidewalk.`,
+  choiceUnverified: (extraM: number) =>
+    `We chose ${extraM > 10 ? `a route ${rounded(extraM)} longer` : 'a different route'} because we could not check what kind of street part of the shortest one runs along.`,
   voiceUnavailable: 'The ElevenLabs voice service is temporarily unavailable. Try again later.',
   voiceNotConfigured: 'ElevenLabs is not configured on the server.',
   voiceAuth: 'ElevenLabs is not available: check the configuration and the key permissions on the server.',

@@ -91,6 +91,7 @@ export const it = {
     roadPedestrian: 'Marciapiedi, zone pedonali e attraversamenti',
     roadSidewalk: 'Lungo strade con marciapiede',
     roadCarriageway: 'In strada, senza marciapiede',
+    roadUnverified: 'Tipo di strada non controllato',
     compareTitle: 'Confronto con il percorso a piedi',
     colRoute: 'Percorso',
     colDistance: 'Distanza',
@@ -147,6 +148,8 @@ export const it = {
     carriageway: 'Strada senza marciapiede',
     unnamed: 'Via senza nome',
     roadDetail: (name: string, distance: string) => `${name} · ${distance} da percorrere in strada`,
+    unverifiedStretch: 'Tratto non controllato',
+    unverifiedDetail: (distance: string) => `Per ${distance} non siamo riusciti a controllare il tipo di strada: guarda la mappa`,
   },
   labels: {
     category: {

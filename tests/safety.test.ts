@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LatLngTuple } from '../shared/types.ts';
 import { getRoute } from '../server/routing.ts';
-import { classifyEdges, decodePolyline6, NOT_VERIFIABLE, tracedWayIds } from '../server/safety.ts';
+import { classifyEdges, compareTrace, decodePolyline6, NOT_VERIFIABLE, tracedWayIds } from '../server/safety.ts';
 import { RULES } from '../shared/rules.ts';
+import { routeAlerts } from '../src/lib/alerts.ts';
+import { analyzeRoute } from '../src/lib/analysis.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -21,7 +23,8 @@ function encodePolyline6(coords: LatLngTuple[]): string {
   return out;
 }
 
-type E = { use: string; road_class?: string; sidewalk?: string; m: number; name?: string; way?: number };
+/** side: il tratto è stato riconosciuto sulla via parallela, a `side` metri dal percorso, tra gli stessi due incroci. */
+type E = { use: string; road_class?: string; sidewalk?: string; m: number; name?: string; way?: number; side?: number };
 
 /** Un candidato: percorso con geometria propria e i tratti che trace_attributes vi riconoscerebbe. */
 function candidate(id: number, distanceM: number, edges: E[]) {
@@ -30,8 +33,11 @@ function candidate(id: number, distanceM: number, edges: E[]) {
   return { id, distanceM, coords, edges };
 }
 
-/** Simula Valhalla: /route restituisce i candidati, /trace_attributes i tratti del candidato ricevuto. */
-function mockValhalla(cands: ReturnType<typeof candidate>[], opts: { traceDown?: boolean; traceShiftLat?: number } = {}) {
+/**
+ * Simula Valhalla: /route restituisce i candidati, /trace_attributes i tratti del candidato ricevuto.
+ * traceEdges: il riconoscimento si ferma dopo i primi n tratti.
+ */
+function mockValhalla(cands: ReturnType<typeof candidate>[], opts: { traceDown?: boolean; traceShiftLat?: number; traceEdges?: number } = {}) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const body = JSON.parse(init!.body as string);
     if (url.endsWith('/route')) {
@@ -39,14 +45,19 @@ function mockValhalla(cands: ReturnType<typeof candidate>[], opts: { traceDown?:
     }
     if (opts.traceDown) return new Response('down', { status: 503 });
     const c = cands.find((x) => Math.abs(x.coords[0][0] - body.shape[0].lat) < 1e-9)!;
-    return Response.json({
-      // traceShiftLat: Valhalla ha agganciato il percorso alla via parallela invece di seguirlo.
-      shape: encodePolyline6(c.coords.map(([lat, lng]): LatLngTuple => [lat + (opts.traceShiftLat ?? 0), lng])),
-      edges: c.edges.map((e, i) => ({
+    // traceShiftLat: Valhalla ha agganciato tutto il percorso alla via parallela invece di seguirlo.
+    const at = ([lat, lng]: LatLngTuple, side = 0): LatLngTuple => [lat + (opts.traceShiftLat ?? 0) + side / 110_540, lng];
+    const shape = [at(c.coords[0])];
+    const edges = c.edges.slice(0, opts.traceEdges ?? c.edges.length).map((e, i) => {
+      const begin = shape.length - 1;
+      if (e.side) shape.push(at(c.coords[i], e.side), at(c.coords[i + 1], e.side));
+      shape.push(at(c.coords[i + 1]));
+      return {
         use: e.use, road_class: e.road_class ?? 'service_other', sidewalk: e.sidewalk ?? 'none', length: e.m / 1000,
-        ...(e.name ? { names: [e.name] } : {}), ...(e.way ? { way_id: e.way } : {}), begin_shape_index: i, end_shape_index: i + 1,
-      })),
+        ...(e.name ? { names: [e.name] } : {}), ...(e.way ? { way_id: e.way } : {}), begin_shape_index: begin, end_shape_index: shape.length - 1,
+      };
     });
+    return Response.json({ shape: encodePolyline6(shape), edges });
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -225,9 +236,16 @@ describe('id delle way percorse', () => {
   });
 
   it('mancano se la geometria riconosciuta si scosta dal percorso: la via potrebbe essere quella accanto', async () => {
-    mockValhalla([candidate(0, 168, edges)], { traceShiftLat: 0.00005 }); // ~5,5 m di fianco
+    mockValhalla([candidate(0, 168, [edges[0], { ...edges[1], side: 5 }, edges[2]])]);
     const r = await getRoute(A, B, {});
-    expect(r.safety).toMatchObject({ checked: true, pedestrianM: 168 });
+    expect(r.safety).toMatchObject({ checked: true, pedestrianM: 160 });
+    expect(r.safety!.wayIds).toBeUndefined();
+  });
+
+  it('se nessun tratto riconosciuto sta sul percorso è come non aver verificato', async () => {
+    mockValhalla([candidate(0, 168, edges)], { traceShiftLat: 0.00005 }); // tutto ~5,5 m di fianco
+    const r = await getRoute(A, B, {});
+    expect(r.safety).toMatchObject({ checked: false, verifiable: false, pedestrianM: 0, segments: [] });
     expect(r.safety!.wayIds).toBeUndefined();
   });
 
@@ -245,5 +263,122 @@ describe('id delle way percorse', () => {
     expect(tracedWayIds(e, coords.slice(0, 2), coords)).toBeUndefined();
     expect(tracedWayIds(e, [...coords, [43.711, 10.402]], coords)).toBeUndefined();
     expect(tracedWayIds(e, [], coords)).toBeUndefined();
+  });
+});
+
+describe('la verifica segue il percorso restituito', () => {
+  const body = (f: ReturnType<typeof mockValhalla>) => JSON.parse(f.mock.calls.find(([url]) => url.endsWith('/trace_attributes'))![1]!.body as string);
+  // Caso reale Firenze Santa Croce → Santa Maria Novella (1/12/2026): il percorso segue i marciapiedi, ma Valhalla
+  // aveva riconosciuto la carreggiata parallela (Via della Spada, Via del Sole) e la verifica segnalava "strada senza marciapiede".
+  const spada: E = { use: 'road', road_class: 'residential', m: 62, name: 'Via della Spada', side: 5 };
+
+  it('chiede a Valhalla di usare ogni punto del percorso quando non riesce a seguirlo tratto per tratto', async () => {
+    const f = mockValhalla([candidate(0, 300, [footway(300)])]);
+    await getRoute(A, B, {});
+    // Senza questa opzione l'aggancio salta i punti a meno di 10 m dal precedente e finisce sulla via parallela.
+    expect(body(f)).toMatchObject({ shape_match: 'walk_or_snap', trace_options: { interpolation_distance: 0 } });
+  });
+
+  it('una via riconosciuta accanto al percorso non diventa un tipo di strada: quel tratto è non verificato', async () => {
+    const c = candidate(0, 222, [footway(100), spada, footway(60)]);
+    mockValhalla([c]);
+    const s = (await getRoute(A, B, {})).safety!;
+    expect(s).toMatchObject({ checked: true, verifiable: false, pedestrianM: 160, carriagewayM: 0, unverifiedM: 8 });
+    // Un solo segmento, senza il nome della via sbagliata e disegnato sul percorso, non sulla via accanto.
+    expect(s.segments).toEqual([{ kind: 'unverified', lengthM: 8, coords: [c.coords[1], c.coords[2]] }]);
+  });
+
+  it('un marciapiede riconosciuto accanto al percorso non conta come verificato', async () => {
+    // Caso reale Bologna stazione → Piazza Maggiore: 53 m dati per pedonali erano di un'altra via.
+    mockValhalla([candidate(0, 210, [footway(100), { use: 'footway', m: 50, side: 5 }, footway(60)])]);
+    const s = (await getRoute(A, B, {})).safety!;
+    expect(s).toMatchObject({ verifiable: false, pedestrianM: 160, unverifiedM: 8 });
+    expect(s.segments.map((x) => x.kind)).toEqual(['unverified']);
+  });
+
+  it('una strada trafficata riconosciuta accanto al percorso non lo fa scartare, ma non è presentato come verificabile', async () => {
+    mockValhalla([candidate(0, 260, [footway(100), { use: 'road', road_class: 'primary', m: 100, side: 6 }, footway(60)])]);
+    const s = (await getRoute(A, B, {})).safety!;
+    expect(s.verifiable).toBe(false);
+    expect(s.segments.map((x) => x.kind)).toEqual(['unverified']);
+  });
+
+  it('i pericoli sui tratti seguiti restano: scale vere e un tratto non verificato, percorso scartato', async () => {
+    const withSteps = candidate(0, 150, [footway(60), { use: 'steps', m: 8 }, spada]);
+    mockValhalla([withSteps]);
+    expect((await getRoute(A, B, {}).catch((e) => e)).status).toBe(422);
+    mockValhalla([withSteps, candidate(1, 290, [footway(290)])]);
+    const r = await getRoute(A, B, {});
+    expect(r.distanceM).toBe(290);
+    expect(r.safety!.choice).toMatch(/perché il più breve passa da scale/);
+  });
+
+  it('se il riconoscimento si ferma prima dell\'arrivo, il resto del percorso è non verificato', async () => {
+    const c = candidate(0, 250, [footway(100), { use: 'road', road_class: 'residential', m: 90, name: 'Via Santa Maria' }, footway(60)]);
+    mockValhalla([c], { traceEdges: 2 });
+    const s = (await getRoute(A, B, {})).safety!;
+    // Il tratto in carreggiata, seguito fino in fondo, resta segnalato; l'ultimo pezzo non ha un tipo.
+    expect(s).toMatchObject({ pedestrianM: 100, carriagewayM: 90, unverifiedM: 8 });
+    expect(s.segments).toEqual([
+      expect.objectContaining({ kind: 'carriageway', name: 'Via Santa Maria', lengthM: 90 }),
+      { kind: 'unverified', lengthM: 8, coords: [c.coords[2], c.coords[3]] },
+    ]);
+  });
+
+  it('tra due alternative preferisce quella verificata per intero, senza dichiarare una carreggiata evitata', async () => {
+    mockValhalla([candidate(0, 300, [footway(238), spada]), candidate(1, 312, [footway(312)])]);
+    const r = await getRoute(A, B, {});
+    expect(r.distanceM).toBe(312);
+    expect(r.safety).toMatchObject({ verifiable: true, alternatives: 2 });
+    expect(r.safety!.choice).toBe('Abbiamo scelto un percorso più lungo di 10 m perché in una parte del più breve non siamo riusciti a controllare il tipo di strada.');
+  });
+
+  it('ma non a costo di una deviazione sproporzionata: resta il percorso con il tratto non verificato', async () => {
+    mockValhalla([candidate(0, 300, [footway(238), spada]), candidate(1, 900, [footway(900)])]);
+    const r = await getRoute(A, B, {});
+    expect(r.distanceM).toBe(300);
+    expect(r.safety).toMatchObject({ verifiable: false, unverifiedM: 8 });
+  });
+});
+
+describe('tratto non verificato nell\'interfaccia', () => {
+  it('è un punto di attenzione a sé: non dice "strada senza marciapiede" e non nomina una via', async () => {
+    mockValhalla([candidate(0, 222, [footway(100), { use: 'road', road_class: 'residential', m: 62, name: 'Via della Spada', side: 5 }, footway(60)])]);
+    const route = await getRoute(A, B, {});
+    const alerts = routeAlerts(route, analyzeRoute(route.coords, [], []));
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ kind: 'road', title: 'Tratto non controllato', detail: 'Per 10 m non siamo riusciti a controllare il tipo di strada: guarda la mappa' }); // 8 m, arrotondati come nel pannello
+    expect(alerts[0].focus).toEqual(route.safety!.segments[0].coords);
+  });
+});
+
+describe('compareTrace', () => {
+  const route: LatLngTuple[] = [[43.71, 10.4], [43.71, 10.4005], [43.71, 10.401]]; // due segmenti di ~40 m
+  const edge = (begin: number, end: number) => ({ begin_shape_index: begin, end_shape_index: end });
+
+  it('stessa geometria: tutti i tratti valgono e non resta nulla di scoperto', () => {
+    expect(compareTrace([edge(0, 1), edge(1, 2)], route, route)).toEqual({ off: new Set(), gaps: [] });
+    // anche con lo scarto di arrotondamento delle coordinate e con un vertice in più sulla stessa linea
+    const shape: LatLngTuple[] = [[43.710001, 10.4], [43.710001, 10.40025], [43.71, 10.4005], [43.71, 10.401]];
+    expect(compareTrace([edge(0, 2), edge(2, 3)], shape, route)).toEqual({ off: new Set(), gaps: [] });
+  });
+
+  it('un tratto dritto tra due punti del percorso non vale se il percorso tra quei punti passa altrove', () => {
+    // Il percorso fa una deviazione di ~11 m; Valhalla ha riconosciuto la via dritta che unisce gli stessi incroci.
+    const detour: LatLngTuple[] = [route[0], [43.7101, 10.4001], [43.7101, 10.4004], route[1], route[2]];
+    const { off, gaps } = compareTrace([edge(0, 1), edge(1, 2)], route, detour);
+    expect([...off]).toEqual([0]);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0].coords).toEqual(detour.slice(0, 4));
+    expect(gaps[0].lengthM).toBeGreaterThan(40);
+  });
+
+  it('il tratto scoperto arriva fino ai punti coperti più vicini, lungo la geometria del percorso', () => {
+    // Riconosciuti solo i primi 40 m: il secondo segmento resta scoperto per intero, il primo tratto resta valido.
+    const { off, gaps } = compareTrace([edge(0, 1)], route.slice(0, 2), route);
+    expect(off.size).toBe(0);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0].coords).toEqual([route[1], route[2]]);
+    expect(gaps[0].lengthM).toBeCloseTo(40.2, 0);
   });
 });

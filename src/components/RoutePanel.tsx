@@ -171,7 +171,8 @@ function RouteSummary({ route, analysis, onSelect, onFocus, onPosition, compare 
   const foot = route.mode === 'wheelchair' && compare.footRoute && compare.footAnalysis ? compare.footRoute : null;
   const c = foot ? compareRoutes({ distanceM: route.distanceM, analysis }, { distanceM: foot.distanceM, analysis: compare.footAnalysis! }) : null;
   const s = route.safety;
-  const total = s ? s.pedestrianM + s.sidewalkM + s.carriagewayM || 1 : 1;
+  const unverifiedM = s?.unverifiedM ?? 0;
+  const total = s ? s.pedestrianM + s.sidewalkM + s.carriagewayM + unverifiedM || 1 : 1;
   const pct = (m: number) => `${(m / total) * 100}%`;
 
   return (
@@ -254,11 +255,13 @@ function RouteSummary({ route, analysis, onSelect, onFocus, onPosition, compare 
               <span className="is-pedestrian" style={{ width: pct(s.pedestrianM) }} />
               <span className="is-sidewalk" style={{ width: pct(s.sidewalkM) }} />
               <span className="is-carriageway" style={{ width: pct(s.carriagewayM) }} />
+              <span className="is-unverified" style={{ width: pct(unverifiedM) }} />
             </div>
             <ul className="road-legend">
               <li><span className="key is-pedestrian" aria-hidden="true" />{r.roadPedestrian}<strong>{formatDistance(s.pedestrianM)}</strong></li>
               <li><span className="key is-sidewalk" aria-hidden="true" />{r.roadSidewalk}<strong>{formatDistance(s.sidewalkM)}</strong></li>
               <li><span className="key is-carriageway" aria-hidden="true" />{r.roadCarriageway}<strong>{formatDistance(s.carriagewayM)}</strong></li>
+              {unverifiedM > 0 && <li><span className="key is-unverified" aria-hidden="true" />{r.roadUnverified}<strong>{formatDistance(unverifiedM)}</strong></li>}
             </ul>
           </div>
         )}

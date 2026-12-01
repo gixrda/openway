@@ -90,6 +90,18 @@ function MapEvents({ pickMode, onPick }: Pick<Props, 'pickMode' | 'onPick'>) {
   return null;
 }
 
+/** MapContainer fissa le opzioni iniziali: classe e nome vanno aggiornati sul contenitore Leaflet. */
+function MapPresentation({ picking, label }: { picking: boolean; label: string }) {
+  const map = useMap();
+  useEffect(() => {
+    const container = map.getContainer();
+    container.classList.toggle('map--picking', picking);
+    container.setAttribute('role', 'region');
+    container.setAttribute('aria-label', label);
+  }, [map, picking, label]);
+  return null;
+}
+
 function FocusController({ focus }: { focus: Focus }) {
   const map = useMap();
   useEffect(() => {
@@ -170,9 +182,9 @@ export function MapView(p: Props) {
       maxBounds={[[rs - pad, rw - pad], [rn + pad, re + pad]]}
       preferCanvas
       zoomControl={false}
-      className={`map${p.pickMode ? ' map--picking' : ''}`}
-      aria-label={t.map.label}
+      className="map"
     >
+      <MapPresentation picking={p.pickMode !== null} label={t.map.label} />
       {/* Mappa vettoriale di OpenFreeMap; se non è disponibile, le tile OpenStreetMap desaturate via CSS (.tiles). */}
       <BaseMap className="basemap" rasterClassName="tiles" />
       {/* Leaflet legge i titoli solo alla creazione: con la chiave il controllo viene ricreato al cambio lingua. */}

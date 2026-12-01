@@ -1,4 +1,5 @@
-import { MotionConfig, motion, useReducedMotion, type Variants } from 'motion/react';
+import { MotionConfig, useReducedMotion, type Variants } from 'motion/react';
+import * as minimal from 'motion/react-m';
 import type { ReactNode } from 'react';
 import { Icon } from '../components/Icon.tsx';
 import { useCopy } from './copy.ts';
@@ -30,57 +31,57 @@ function ExploreUi() {
     place: <span className="mk mk--place mk--inline" />,
   };
   return (
-    <motion.ul className="ow-mini-chips" variants={list} {...useReveal()}>
+    <minimal.ul className="ow-mini-chips" variants={list} {...useReveal()}>
       {ui.layers.map((l) => (
-        <motion.li key={l.label} variants={item} whileHover={{ y: -3, scale: 1.03 }} transition={{ type: 'spring', stiffness: 400, damping: 22 }}>
+        <minimal.li key={l.label} variants={item} whileHover={{ y: -3, scale: 1.03 }} transition={{ type: 'spring', stiffness: 400, damping: 22 }}>
           {marks[l.mark]}{l.label}
-        </motion.li>
+        </minimal.li>
       ))}
-    </motion.ul>
+    </minimal.ul>
   );
 }
 
 function ReportUi() {
   const ui = useCopy().features.ui;
   return (
-    <motion.div className="ow-mini-card" variants={list} {...useReveal()}>
-      <motion.p variants={item} className="ow-mini-quote">{ui.report.text}</motion.p>
-      <motion.p variants={item} className="ow-mini-label">{ui.report.understood}</motion.p>
-      <motion.p variants={item} className="ow-mini-strong"><Icon name="barrier" size={16} />{ui.report.category}</motion.p>
-      <motion.p variants={item} className="ow-mini-label">{ui.report.question}</motion.p>
-      <motion.div variants={item} className="ow-mini-choice">
+    <minimal.div className="ow-mini-card" variants={list} {...useReveal()}>
+      <minimal.p variants={item} className="ow-mini-quote">{ui.report.text}</minimal.p>
+      <minimal.p variants={item} className="ow-mini-label">{ui.report.understood}</minimal.p>
+      <minimal.p variants={item} className="ow-mini-strong"><Icon name="barrier" size={16} />{ui.report.category}</minimal.p>
+      <minimal.p variants={item} className="ow-mini-label">{ui.report.question}</minimal.p>
+      <minimal.div variants={item} className="ow-mini-choice">
         <span>{ui.report.yes}</span><span className="is-on">{ui.report.no}</span>
-      </motion.div>
-      <motion.p variants={item} className="ow-mini-status"><span className="pin-mini">?</span>{ui.report.status}</motion.p>
-    </motion.div>
+      </minimal.div>
+      <minimal.p variants={item} className="ow-mini-status"><span className="pin-mini">?</span>{ui.report.status}</minimal.p>
+    </minimal.div>
   );
 }
 
 function RouteUi() {
   const ui = useCopy().features.ui;
   return (
-    <motion.div className="ow-mini-card" variants={list} {...useReveal()}>
-      <motion.p variants={item} className="ow-mini-verdict"><Icon name="warning" size={18} />{ui.route.verdict}</motion.p>
-      <motion.ol className="ow-mini-alerts" variants={list}>
+    <minimal.div className="ow-mini-card" variants={list} {...useReveal()}>
+      <minimal.p variants={item} className="ow-mini-verdict"><Icon name="warning" size={18} />{ui.route.verdict}</minimal.p>
+      <minimal.ol className="ow-mini-alerts" variants={list}>
         {ui.route.alerts.map((a, i) => (
-          <motion.li key={i} variants={item}><span className="route-num">{i + 1}</span>{a}</motion.li>
+          <minimal.li key={i} variants={item}><span className="route-num">{i + 1}</span>{a}</minimal.li>
         ))}
-      </motion.ol>
-      <motion.p variants={item} className="ow-mini-note">{ui.route.note}</motion.p>
-    </motion.div>
+      </minimal.ol>
+      <minimal.p variants={item} className="ow-mini-note">{ui.route.note}</minimal.p>
+    </minimal.div>
   );
 }
 
 function VoiceUi() {
   const ui = useCopy().features.ui;
   return (
-    <motion.div className="ow-mini-voice" variants={list} {...useReveal()}>
-      <motion.span variants={item} className="ow-mini-mic">
+    <minimal.div className="ow-mini-voice" variants={list} {...useReveal()}>
+      <minimal.span variants={item} className="ow-mini-mic">
         <span className="ow-mini-mic__ring" /><Icon name="mic" size={18} />{ui.voice.button}
-      </motion.span>
-      <motion.p variants={item} className="ow-mini-bubble">{ui.voice.said}</motion.p>
-      <motion.p variants={item} className="ow-mini-bubble is-app"><Icon name="search" size={16} />{ui.voice.searched}</motion.p>
-    </motion.div>
+      </minimal.span>
+      <minimal.p variants={item} className="ow-mini-bubble">{ui.voice.said}</minimal.p>
+      <minimal.p variants={item} className="ow-mini-bubble is-app"><Icon name="search" size={16} />{ui.voice.searched}</minimal.p>
+    </minimal.div>
   );
 }
 
@@ -100,14 +101,14 @@ export function FeatureBento() {
             {f.items.map((it) => {
               const Ui = UIS[it.id];
               return (
-                <motion.article key={it.id} id={it.id} className={`ow-bento__card ow-bento__card--${it.id}`} aria-labelledby={`${it.id}-title`}
+                <minimal.article key={it.id} id={it.id} className={`ow-bento__card ow-bento__card--${it.id}`} aria-labelledby={`${it.id}-title`}
                   whileHover={{ y: -6 }} transition={{ type: 'spring', stiffness: 300, damping: 24 }}>
                   <div className="ow-bento__text">
                     <h3 id={`${it.id}-title`} className="ow-h3">{it.title}</h3>
                     <p>{it.text}</p>
                   </div>
                   <div className="ow-bento__ui" aria-hidden="true"><Ui /></div>
-                </motion.article>
+                </minimal.article>
               );
             })}
           </div>

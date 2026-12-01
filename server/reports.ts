@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
-  NOT_SURE_BY_LANG, REPORT_CATEGORIES, VERIFICATION_STATUSES,
-  type Interpretation, type Report, type ReportCategory, type ReportDraft, type VerificationStatus,
+  NOT_SURE_BY_LANG, isReportCategory, isVerificationStatus,
+  type Interpretation, type Report, type ReportDraft,
 } from '../shared/types.ts';
 import { inArea } from '../shared/area.ts';
 import { routingImpact } from '../shared/rules.ts';
@@ -98,7 +98,8 @@ export function createReportStore(file: string) {
     const { lat, lng, description, category, draftId, answer, blocking } = (input ?? {}) as Record<string, unknown>;
     if (!inArea(lat, lng)) throw new HttpError(400, m().reportOutside);
     const text = parseDescription(description);
-    if (category !== undefined && category !== null && category !== '' && !REPORT_CATEGORIES.includes(category as ReportCategory)) {
+    const userCategory = isReportCategory(category) ? category : null;
+    if (category !== undefined && category !== null && category !== '' && !userCategory) {
       throw new HttpError(400, m().badCategory);
     }
     const submission = { description: text, lat: lat as number, lng: lng as number };
@@ -128,9 +129,8 @@ export function createReportStore(file: string) {
       followUp = { question: q.text, answer };
     }
 
-    const userCategory = category ? category as ReportCategory : null;
     const userBlocking = blocking === true || blocking === false || blocking === null;
-    const finalBlocking = userBlocking ? blocking as boolean | null : interpretation.blocking;
+    const finalBlocking = userBlocking ? blocking : interpretation.blocking;
     const finalCategory = userCategory ?? interpretation.category;
     // Le coordinate vengono solo dalla mappa; il punto agganciato alla rete serve per escludere il tratto giusto.
     const snap = await snapToNetwork(submission);
@@ -171,10 +171,10 @@ export function createReportStore(file: string) {
   }
 
   async function setStatus(id: string, status: unknown): Promise<Report> {
-    if (!VERIFICATION_STATUSES.includes(status as VerificationStatus)) throw new HttpError(400, m().badStatus);
+    if (!isVerificationStatus(status)) throw new HttpError(400, m().badStatus);
     const report = (await all()).find((r) => r.id === id);
     if (!report) throw new HttpError(404, m().reportNotFound);
-    report.status = status as VerificationStatus;
+    report.status = status;
     report.statusUpdatedAt = new Date().toISOString();
     await persist();
     return report;

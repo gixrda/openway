@@ -44,6 +44,11 @@ export function LivingLine({ coords, branches, playing, dashed = false, at = 0.4
     const head = L.circleMarker(coords[0], { renderer, radius: 7, weight: 3, color: '#FFFFFF', fillColor: BLUE, fillOpacity: 1, opacity: 1, interactive: false });
     const start = L.marker(coords[0], { icon: startIcon, keyboard: false, interactive: false, zIndexOffset: 1000 }).addTo(map);
     const dest = L.marker(coords[coords.length - 1], { icon: destIcon, keyboard: false, interactive: false, zIndexOffset: 1000 }).addTo(map);
+    const removeLayers = () => {
+      [casing, line, head, start, dest, ...forks].forEach((layer) => layer.remove());
+      // Leaflet aggiunge il renderer alla mappa come layer separato.
+      renderer.remove();
+    };
 
     const casingEl = measured(casing), lineEl = measured(line);
     const forkEls = forks.map(measured);
@@ -57,7 +62,7 @@ export function LivingLine({ coords, branches, playing, dashed = false, at = 0.4
     if (!playing) {
       gsap.set([casingEl, lineEl], { strokeDasharray: 'none', strokeDashoffset: 0, opacity: 1 });
       gsap.set(lineEl, { strokeDasharray: finalDash });
-      return () => { [casing, line, start, dest, ...forks].forEach((l) => l.remove()); };
+      return removeLayers;
     }
 
     head.addTo(map);
@@ -103,7 +108,7 @@ export function LivingLine({ coords, branches, playing, dashed = false, at = 0.4
       tl.kill();
       io.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
-      [casing, line, head, start, dest, ...forks].forEach((l) => l.remove());
+      removeLayers();
     };
   }, [map, coords, branches, playing, dashed, at]);
 

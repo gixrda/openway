@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inArea, straightDistanceM } from '../shared/area.ts';
 import { RULES } from '../shared/rules.ts';
 import { cellsInBounds, dataLevel, type OsmIndex } from '../shared/tiles.ts';
@@ -215,13 +215,21 @@ export default function App() {
   }
 
   /** Dopo una segnalazione: si ricalcola solo se l'ostacolo va evitato ed è davvero sul percorso attivo. */
-  function onReportCreated(r: Report) {
+  function onReportCreated(r: Report, viewRequestId: number) {
     upsertReport(r);
+    if (viewRequestId !== requestId.current) return;
     if (!route || !from || !to) { setRecalc(null); return; }
     const decision = rerouteDecision(r, route.coords);
     if (decision !== 'reroute') { setRecalc({ kind: decision }); return; }
     void recalculateForReport(r);
   }
+
+  // L'invio può finire dopo la chiusura del modulo. Per il ricalcolo vale la vista corrente.
+  const reportCreated = useRef<((r: Report) => void) | null>(null);
+  useLayoutEffect(() => {
+    const viewRequestId = requestId.current;
+    reportCreated.current = (report) => onReportCreated(report, viewRequestId);
+  });
 
   async function recalculateForReport(r: Report) {
     setRecalc({ kind: 'running', report: r });
@@ -298,7 +306,7 @@ export default function App() {
           ) : (
             <ReportPanel point={reportPoint} setPoint={setReportPoint} pickMode={pickMode} setPickMode={setPickMode}
               onLocate={locate} locating={locating} status={status}
-              onCreated={onReportCreated} onShow={(r) => select({ type: 'report', report: r })}
+              onCreated={(r) => reportCreated.current?.(r)} onShow={(r) => select({ type: 'report', report: r })}
               hasRoute={route !== null} recalc={recalc} onShowRoute={() => { setTab('route'); setSelection(null); }} />
           )}
         </div>

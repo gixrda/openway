@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   NOT_SURE_BY_LANG, REPORT_CATEGORIES, VERIFICATION_STATUSES,
@@ -53,14 +53,19 @@ export function createReportStore(file: string) {
     return cache;
   }
 
-  // Scritture serializzate e atomiche (file temporaneo + rename) per non corrompere i dati.
-  function persist(): Promise<void> {
-    queue = queue.then(async () => {
+  // La cache delle segnalazioni viene aggiornata solo dopo la scrittura atomica.
+  function persist(change: (current: Report[]) => { records: Report[]; result: Report }): Promise<Report> {
+    const saving = queue.then(async () => {
+      const { records, result } = change(await all());
       await mkdir(dirname(file), { recursive: true });
-      await writeFile(`${file}.tmp`, JSON.stringify(cache, null, 2));
+      await writeFile(`${file}.tmp`, JSON.stringify(records, null, 2));
       await rename(`${file}.tmp`, file);
+      cache = records;
+      return result;
     });
-    return queue;
+    // Chi ha avviato la scrittura riceve l'errore; le scritture successive possono ripartire.
+    queue = saving.then(() => undefined, () => undefined);
+    return saving;
   }
 
   async function createDraft(input: unknown, env: Env): Promise<ReportDraft> {
@@ -127,13 +132,18 @@ export function createReportStore(file: string) {
       ...(followUp ? { followUp } : {}),
       lang: currentLang(),
     };
-    if (fromDraft?.photo) {
-      await mkdir(photoDir, { recursive: true });
-      await writeFile(join(photoDir, `${report.id}.jpg`), Buffer.from(fromDraft.photo.base64, 'base64'));
+    const photoPath = join(photoDir, `${report.id}.jpg`);
+    try {
+      if (fromDraft?.photo) {
+        await mkdir(photoDir, { recursive: true });
+        await writeFile(photoPath, Buffer.from(fromDraft.photo.base64, 'base64'));
+      }
+      await persist((current) => ({ records: [...current, report], result: report }));
+    } catch (error) {
+      if (fromDraft?.photo) await rm(photoPath, { force: true }).catch(() => {});
+      throw error;
     }
     if (typeof draftId === 'string') drafts.delete(draftId);
-    reports.push(report);
-    await persist();
     return report;
   }
 
@@ -145,12 +155,15 @@ export function createReportStore(file: string) {
 
   async function setStatus(id: string, status: unknown): Promise<Report> {
     if (!VERIFICATION_STATUSES.includes(status as VerificationStatus)) throw new HttpError(400, m().badStatus);
-    const report = (await all()).find((r) => r.id === id);
+    const saved = (await all()).find((r) => r.id === id);
+    const report = saved && { ...saved };
     if (!report) throw new HttpError(404, m().reportNotFound);
     report.status = status as VerificationStatus;
     report.statusUpdatedAt = new Date().toISOString();
-    await persist();
-    return report;
+    return persist((current) => {
+      const index = current.findIndex((r) => r.id === id);
+      return { records: current.with(index, report), result: report };
+    });
   }
 
   return { all, createDraft, create, photo, setStatus };

@@ -67,6 +67,18 @@ describe('API senza credenziali', () => {
     expect((await call('/api/osm/13/8665/5975.json')).status).toBe(404);
   });
 
+  it('rispetta la preferenza di compressione per le celle OSM', async () => {
+    const cell = (encoding: string) => call('/api/osm/14/8665/5975.json', { headers: { 'Accept-Encoding': encoding } });
+    for (const encoding of ['gzip;q=0, identity;q=1', '*;q=1, gzip;q=0', 'gzip;q=0.3, identity;q=0.9']) {
+      const response = await cell(encoding);
+      expect(response.headers.get('content-encoding')).toBeNull();
+      expect((await response.json()).features).toHaveLength(1);
+    }
+    const zipped = await cell('br, GZip');
+    expect(zipped.headers.get('content-encoding')).toBe('gzip');
+    expect((await zipped.json()).features).toHaveLength(1);
+  });
+
   it('crea una segnalazione non verificata con tutti i campi richiesti e la persiste', async () => {
     const res = await post('/api/reports', { ...PISA, description: "C'è un gradino alto all'ingresso" });
     expect(res.status).toBe(201);

@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { prefersGzip } from './encoding.ts';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -120,7 +121,7 @@ export function createApi({ env, reportsFile, osmDir }: ApiOptions) {
       if (method === 'GET' && (path === '/api/osm/index.json' || tile)) {
         const file = tile ? join(osmDir, String(TILE_ZOOM), tile[1], `${tile[2]}.json`) : join(osmDir, 'index.json');
         const data = await readFile(file).catch(() => { throw new HttpError(404, m().notFound); });
-        const zip = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
+        const zip = prefersGzip(req.headers['accept-encoding']?.toString());
         res.writeHead(200, {
           'Content-Type': 'application/json', 'Cache-Control': 'max-age=300', Vary: 'Accept-Encoding',
           ...(zip ? { 'Content-Encoding': 'gzip' } : {}),
